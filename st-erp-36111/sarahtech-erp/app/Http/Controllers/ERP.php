@@ -205,6 +205,41 @@ class ERP extends Controller
         $flow=new \App\CenterSystem($ctx);
         $flow->boot();
         $ctx['flow']=$flow;
+        $range=$ctx['range']=\App\WorkScope::select($r,$ctx);
+        $titles+=\App\CenterSystem::PAGES+\App\FinancePages::PAGES+['centers'=>'مراكز التكلفة'];
+        abort_unless(isset($titles[$page]),404);
+        $title=$titles[$page];
+        if($range->center!==null&&in_array($page,['catalog','new','detail','journal','performance','matching','dues','currency_rates'])){
+            $flow->allowed=array_intersect_key($flow->allowed,[$range->center=>true]);
+            $flow->duties=array_intersect_key($flow->duties,$flow->allowed);
+            $flow->filterCenter=true;
+        }
+        $readAcross=$range->group||$range->center!==null;
+        $summarize=$readAcross&&in_array($page,\App\WorkScope::BOOKS,true);
+        if($page==='journal'&&!$financial)$summarize=false;
+        if($summarize){
+            if(in_array($page,['trial','ledger','valuation_usd']))abort_unless($financial,403);
+            if($page==='overview')abort_unless($user->owner,403);
+            if($flow->limited)$ctx['manage']=false;
+            try{$combined=new \App\ScopeBook($range,$page,$r);}
+            catch(ValidationException $e){
+                if($r->boolean('export'))abort(422);
+                return redirect("$base/$page")->withErrors($e->errors());
+            }
+            if($r->boolean('export'))return $combined->export();
+            return view('app',$ctx+compact('page','title','titles','combined'));
+        }
+        if(($page==='new'&&!$flow->active)||
+           ($page==='detail'&&(!$r->filled('id')||($range->center!==null&&!$db->table('cc_queue')->where('doc',(int)$r->query('id'))->where('center',$range->center)->exists())))||
+           (in_array($page,['matching','performance','valuation_usd'])&&!$flow->active)||
+           ($page==='currency_rates'&&!\App\CenterSystem::exists($db))){
+            $notice=match($page){
+               'detail'=>'اختر مستندًا من نطاق المنشأة أو المركز الحالي.',
+               'currency_rates'=>'ابدأ بتجهيز البطاقات حتى تتاح أسعار الصرف.',
+               default=>'تحتاج هذه الشاشة إلى مركز تشغيلي نشط ومراجعة مفعّلة.'
+            };
+            return view('app',$ctx+compact('page','title','titles','notice'));
+        }
         $titles+=\App\CenterSystem::PAGES;
         if($flow->active){
             $flow->scopeReads($page);
@@ -216,7 +251,7 @@ class ERP extends Controller
         }
         $titles+=\App\FinancePages::PAGES+['centers'=>'مراكز التكلفة'];
         if(isset(\App\CenterSystem::PAGES[$page])){
-            abort_unless($page==='workshops'||$flow->active,403);
+            abort_unless($page==='workshops'||($page==='currency_rates'&&\App\CenterSystem::exists($db))||$flow->active,403);
             if($page==='workshops')abort_unless($user->owner||$role==='manager',403);
             if($page==='valuation_usd')abort_unless($financial,403);
             $title=$titles[$page];
@@ -232,7 +267,7 @@ class ERP extends Controller
             abort_unless($write,403);
             $title=$titles[$page];$editingTicket=null;
             $type=$r->query('type','sale');
-            if($r->filled('edit')){
+            if($r->filled('edit')&&!$range->group){
                 $editingTicket=$db->table('cc_queue')->where('status','pending')->find((int)$r->query('edit'));
                 abort_unless($editingTicket&&($flow->can($editingTicket->center,'review')||($flow->can($editingTicket->center,'enter',$editingTicket->kind)&&$editingTicket->author===$user->id)),403);
                 $type=$editingTicket->kind;
@@ -256,7 +291,7 @@ class ERP extends Controller
                 $from=$f['from']??'';$to=$f['to']??date('Y-m-d');
                 \App\LocalBooks::check($from<=$to && in_array($currency,$flow->currencies,true),'راجع العملة ونطاق التاريخ.');
             }catch(ValidationException $invalid){return redirect("$base/centers")->withErrors($invalid->errors());}
-            $metric=\App\LocalBooks::summary($db,$currency,$from,$to);
+            $metric=\App\LocalBooks::summary($db,$currency,$from,$to,$flow);
             $edit=$f['edit']??null;
             if($edit){abort_unless($manage,403);abort_unless(isset($metric['centers'][$edit]),404);}
             return view('app',$ctx+compact('page','title','titles','currency','from','to','edit')+$metric);
@@ -276,7 +311,7 @@ class ERP extends Controller
                 if($r->boolean('export'))return response(implode("\n",array_merge(...array_values($invalid->errors()))),422,['Content-Type'=>'text/plain; charset=UTF-8']);
                 return redirect($base.'/trial')->withErrors($invalid->errors());
             }
-            if($r->boolean('export'))return $trial->export($slug);
+            if($r->boolean('export'))return $trial->export($slug,$flow);
             return view('app',$ctx+compact('page','title','titles','trial'));
         }
 
@@ -299,6 +334,7 @@ class ERP extends Controller
             $until=$f['to']??date('Y-m-d');
             $chart=new \App\Chart;
             $balances=$chart->balances($db,$currency,$until);
+            $usdBalances=$flow->netUSD(['currency'=>$currency,'to'=>$until]);
             $editing=$f['edit']??null; $adding=$f['parent']??null;
             if ($editing || $adding) {
                 abort_unless($user->owner,403);
@@ -309,23 +345,23 @@ class ERP extends Controller
             $params=['currency'=>$currency,'to'=>$until];
               $changes=$user->owner?DB::table('admin_log')->where('event','شجرة الحسابات')->orderByDesc('id')->limit(30)->get():[];
               if($r->boolean('export')){
-                  return response()->streamDownload(function()use($chart,$currency,$until,$balances,$branch){
+                  return response()->streamDownload(function()use($chart,$currency,$until,$balances,$branch,$usdBalances){
                       $fp=fopen('php://output','w');fwrite($fp,"\xEF\xBB\xBF");
                       $safe=static fn($v)=>preg_match('/^[\s\p{Cf}]*[=+@-]/u',(string)$v)?"'".$v:$v;
                       $write=static fn($line)=>fputcsv($fp,array_map($safe,$line),',','"','');
-                      $write(['الرقم','الحساب','الأب','النوع','الطبيعة','الحالة','العملة','حتى','مدين','دائن','الفرع','المستوى','المسار','الربط','حركة مدين','حركة دائن','عدد السطور','آخر حركة']);
+                      $write(['الرقم','الحساب','الأب','النوع','الطبيعة','الحالة','العملة','حتى','مدين','دائن','الفرع','المستوى','المسار','الربط','حركة مدين','حركة دائن','عدد السطور','آخر حركة','الصافي USD']);
                       foreach($chart->nodes as $n){
                           $key=$n['code']; $net=$balances[$key]??0; $a=$chart->activity[$key]??[];
                           $write([$key,$n['name'],$n['parent'],$n['group']?'مجموعة':'تفصيلي',$n['side'],$n['active']?'نشط':'موقوف',$currency,$until,
                               $n['group']?'':Reports::money(max(0,$net)), $n['group']?'':Reports::money(max(0,-$net)),
                               $branch->name,$n['level'],$n['path'],$n['usage'],
                               $n['group']?'':Reports::money($a['dr']??0),$n['group']?'':Reports::money($a['cr']??0),
-                              $n['group']?'':($a['lines']??0),$a['last']??'']);
+                              $n['group']?'':($a['lines']??0),$a['last']??'', $n['group']?'':(array_key_exists($key,$usdBalances)&&$usdBalances[$key]===null?'—':Reports::money($usdBalances[$key]??0))]);
                       }
                       fclose($fp);
                   },"$slug-chart-$currency-$until.csv",['Content-Type'=>'text/csv; charset=UTF-8']);
               }
-              return view('app',$ctx+compact('page','title','titles','chart','currency','until','balances','editing','adding','focus','params','changes'));
+              return view('app',$ctx+compact('page','title','titles','chart','currency','until','balances','usdBalances','editing','adding','focus','params','changes'));
         }
         if ($page==='owner') {
             $changes=DB::table('admin_log')->where('event','حساب المالك')->orderByDesc('id')->limit(5)->get();
@@ -364,6 +400,21 @@ class ERP extends Controller
             if (!empty($f['to']) && !empty($f['from']) && $f['from']>$f['to']) return redirect("$base/$page")->withErrors(['from'=>'تاريخ البداية بعد النهاية.']);
             $extra=$report->table($page,$f);
             if($flow->active)$flow->enrich($extra,$page,$f);
+            if($page==='inventory'&&$financial&&$flow->whole()){
+                $end=$f['to']??date('Y-m-d');
+                $valued=[];
+                try{
+                    $inventory=\App\Financials::build($db,$branch,'',$end);
+                    $usdAt=\App\Financials::displayUsd($db,$branch,$end);
+                    $names=$db->table('entities')->pluck('name','id');
+                    foreach($inventory->inventory as $line){
+                        $valued[$names[$line['store']]][$names[$line['item']]]=$usdAt($line['value']-$line['reserve']);
+                    }
+                }catch(ValidationException|\Brick\Math\Exception\MathException|\ArithmeticError $e){$valued=[];}
+                $extra['headers'][]='صافي المخزون USD · بتاريخ القطع';
+                foreach($extra['rows'] as &$stockRow)$stockRow[]=$valued[$stockRow[0]][$stockRow[1]]??'—';
+                unset($stockRow);
+            }
             if($r->boolean('export')){
                 return response()->streamDownload(function() use($extra){
                     $fp=fopen('php://output','w');echo "\xEF\xBB\xBF";
@@ -391,6 +442,7 @@ class ERP extends Controller
         extract($ctx);
         abort_unless($write,403);
         $flow=new \App\CenterSystem($ctx);
+        \App\WorkScope::checkWrite($r,$flow,$action);
         if($action==='organization')return \App\Organization::save($r,$flow);
         if($action==='fund-route')return \App\TreasuryRoutes::save($r,$flow);
         if($response=$flow->handle($r,$action))return $response;

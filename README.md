@@ -1,8 +1,8 @@
 # SarahTech ERP | نظام سارة تك
 
-[الإصدار الرابع التجريبي ودليل التغييرات ونتائج الفحص](Books-v4-AR.md)
+[دليل الإصدار الرابع](Books-v4-AR.md) · [التغييرات والاختبارات](CHANGELOG-V4.md)
 
-النسخة الخاصة بالنظام الموحّد للفروع، متضمنة قائمة «الكل» وتصميم الواجهات الموحّد ودعم مراكز التكلفة والمراجعة قبل الترحيل. تاريخ نسخة البرنامج 30 ديسمبر 2026.
+اختر من أعلى الشاشة منشأة أو بطاقة تشغيل أو مجموعة أو «الكل». يظل المستخدم في الشاشة الحالية ويعرض النظام حركة المراكز المصرّح بها. يربط كل مركز خزائنه وبنوكه بحسابات تفصيلية وعملة محددة، وتعرض الدفاتر المبالغ المحلية وما يعادلها بالدولار.
 
 ## محتويات المشروع
 
@@ -14,15 +14,17 @@
 ## أدلة الاستخدام
 
 - [دليل العمليات](st-erp-36111/sarahtech-erp/resources/views/SarahTech-Operations-AR.pdf)
-- [شجرة الحسابات ومراكز التكلفة، الإصدار الثالث](st-erp-36111/sarahtech-erp/resources/views/SarahTech-Cost-Centers-v3-AR.pdf)
-- [الإصدار الثاني](st-erp-36111/sarahtech-erp/resources/views/SarahTech-Cost-Centers-v2-AR.pdf)
-- [الإصدار الأول](st-erp-36111/sarahtech-erp/resources/views/SarahTech-Cost-Centers-AR.pdf)
+- [التشغيل الحالي للمراكز والعملات مع ملحق التصوّر الثالث](st-erp-36111/sarahtech-erp/resources/views/SarahTech-Cost-Centers-v3-AR.pdf)
+- [دليل المراكز مع ملحق التصوّر الثاني](st-erp-36111/sarahtech-erp/resources/views/SarahTech-Cost-Centers-v2-AR.pdf)
+- [دليل المراكز مع ملحق التصوّر الأول](st-erp-36111/sarahtech-erp/resources/views/SarahTech-Cost-Centers-AR.pdf)
 
 ## الصور التوضيحية للإصدار الرابع
 
 الصور التالية ملتقطة من نسخة اختبار معزولة باستخدام بيانات تجريبية. لا تتضمن قواعد بيانات أو بيانات عملاء حقيقية.
 
 - [معرض الصور وشرح كل شاشة](docs/screenshots-v4/README.md)
+- [نطاق الأستاذ على الكمبيوتر](docs/screenshots-v4/scope-ledger.png)
+- [تقرير الخزائن على الهاتف](docs/screenshots-v4/range-mobile.png)
 - [شجرة مراكز التكلفة](docs/screenshots-v4/org.png)
 - [توجيه الخزائن والبنوك حسب العملة](docs/screenshots-v4/route.png)
 - [دليل الاستخدام على الكمبيوتر](docs/screenshots-v4/guide4desktop.png)

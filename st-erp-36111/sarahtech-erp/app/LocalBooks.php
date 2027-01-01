@@ -40,24 +40,42 @@ final class LocalBooks
             $db->statement('CREATE INDEX allocation_center ON entry_allocations(center,entry_id)');
         });
     }
-    public static function summary(Connection $db,string $currency,string $from,string $to):array {
+    private static function category(string $code):?string {
+        return match(substr($code,0,2)){
+            '41'=>'sales','42'=>'income','43','44'=>'discount','51'=>'purchases',
+            default=>str_starts_with($code,'5')?'expense':null
+        };
+    }
+
+    // Both displays use the same allocated journal lines and the same signed classification.
+    public static function summary(Connection $db,string $currency,string $from,string $to,CenterSystem $flow):array {
         $empty=['sales'=>0,'discount'=>0,'income'=>0,'purchases'=>0,'expense'=>0];
         $rows=['unassigned'=>$empty];
         $centers=self::centers($db);
         foreach($centers as $code=>$c)$rows[$code]=$empty;
-        $query=$db->table('entries as e')->join('documents as d','d.id','=','e.doc')->where('d.currency',$currency)->whereBetween('d.date',[$from,$to]);
+        $centerUsd=$rows+['total'=>$empty];
+        $query=$db->table('entries as e')->join('documents as d','d.id','=','e.doc')
+            ->where('d.currency',$currency)->whereBetween('d.date',[$from,$to]);
         if(self::ready($db)){
             $query->leftJoin('entry_allocations as a','a.entry_id','=','e.id')
-                ->selectRaw('a.center as cc,e.account,SUM(COALESCE(a.amount,e.amount)) AS net')->groupBy('a.center','e.account');
-        }else $query->selectRaw('NULL as cc,e.account,SUM(e.amount) AS net')->groupBy('e.account');
-        foreach($query->get() as $row){
-            $key=explode(':',$row->account,2)[0];
-            if(!isset($empty[$key]))continue;
-            $rows[$row->cc??'unassigned'][$key]+=in_array($key,['sales','income'],true)?-(int)$row->net:(int)$row->net;
-        }
+                ->selectRaw('a.center as cc,e.doc,e.account,coalesce(a.amount,e.amount) as amount');
+        }else $query->selectRaw('NULL as cc,e.doc,e.account,e.amount');
         $totals=$empty;
-        foreach($rows as $row)foreach($row as $k=>$v)$totals[$k]+=$v;
-        return compact('centers','rows','totals');
+        foreach($query->cursor() as $line){
+            if($line->account==='party')continue;
+            $key=self::category($flow->chart->code($line->account));
+            if($key===null)continue;
+            $id=$line->cc??'unassigned';
+            $amount=(int)$line->amount*(in_array($key,['sales','income'],true)?-1:1);
+            $rows[$id][$key]+=$amount;
+            $totals[$key]+=$amount;
+            $usd=$flow->inDollars($line->doc,$amount,$currency);
+            foreach([$id,'total'] as $bucket){
+                if($usd===null)$centerUsd[$bucket][$key]=null;
+                elseif($centerUsd[$bucket][$key]!==null)$centerUsd[$bucket][$key]+=$usd;
+            }
+        }
+        return compact('centers','rows','totals','centerUsd');
     }
 
     public static function centers(Connection $db):array {

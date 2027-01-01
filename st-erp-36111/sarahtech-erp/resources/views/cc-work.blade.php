@@ -1,5 +1,7 @@
 <div class="cc">
-@if($page==='performance')
+@if($page==='currency_rates')
+@include('currency-rates')
+@elseif($page==='performance')
 @include('cc-journal')
 @elseif($page==='valuation_usd')
 @include('cc-report')
@@ -79,6 +81,9 @@ $chart=$flow->chart;
 <div class="cc-row"><label>{{$person->login}} · {{config('erp.roles')[$person->role]}}<select name="people[{{$person->id}}]"><option value="">دون وصول</option>
 @foreach(\App\CenterSystem::DUTIES as $key=>$cap)@continue($person->role==='viewer'&&$key!=='read')
 <option value="{{$key}}" @selected(($editCard['people'][$person->id]??null)===$key)>{{$cap}}</option>@endforeach</select></label>
+@if($person->role!=='viewer')
+<label class="cc-check"><input type="checkbox" name="rate_users[]" value="{{$person->id}}" @checked(in_array($person->id,$editCard['rate_users']??[]))>إدارة أسعار الصرف</label>
+@endif
 <label class="cc-check"><input type="checkbox" name="whole[]" value="{{$person->id}}" @checked(in_array($person->id,$editCard['whole']??[]))>قوائم المنشأة الكاملة</label></div>
 @endforeach
 <a href="{{$base}}/admin">إدارة المستخدمين</a>
@@ -97,17 +102,7 @@ $chart=$flow->chart;
 <div class="cc-list">@foreach($orphans->limit(500)->get() as $e)<label class="cc-check"><input type="checkbox" name="ids[]" value="{{$e->id}}">{{config('erp.kinds')[$e->kind]??$e->kind}} · {{$e->name}} · {{$e->code}}</label>@endforeach</div>
 <button>اعتماد التبعية للمحدد</button></form></details>
 @endif
-<section class="panel"><h2>تقرير الورشة · سجل المعاملات</h2>
-<form method="post" action="{{$base}}/cc-config">@csrf<input type="hidden" name="op" value="rate">
-<div class="cc-grid"><label>المركز<select required name="center"><option value="">اختر</option>@foreach($flow->allowed as $cid=>$card)<option value="{{$cid}}">{{$card['name']}}</option>@endforeach</select></label>
-<label>العملة<select name="unit" required>@foreach($flow->currencies as $unit)@if($unit!=='USD')<option>{{$unit}}</option>@endif @endforeach</select></label>
-<label>وحدات مقابل دولار<input required name="rate" inputmode="decimal"></label><label>مرجع التقرير<input name="ref" required maxlength="80"></label>
-@foreach(['start'=>'بداية الفترة','finish'=>'نهاية الفترة','effective'=>'تاريخ السريان'] as $key=>$caption)<label>{{$caption}}<input name="{{$key}}" required type="date"></label>@endforeach
-<label>سبب التصحيح عند التداخل<input name="reason"></label></div><button>حفظ إصدار المعامل</button></form>
-<div class="scroll"><table><thead><tr><th>المركز</th><th>التقرير</th><th>المعامل</th><th>الفترة</th><th>السريان</th><th>المستخدم والوقت UTC</th></tr></thead><tbody>
-@foreach($db->table('cc_rates')->whereIn('center',array_keys($flow->allowed))->orderByDesc('id')->get() as $rate)
-<tr><td>{{$flow->allowed[$rate->center]['name']}}</td><td>#{{$rate->id}} · {{$rate->ref}}<br>{{$rate->reason}}</td><td>{{$rate->rate}} {{$rate->unit}}</td><td>{{$rate->start}} ← {{$rate->finish}}</td><td>{{$rate->effective}}</td><td>{{$rate->actor}} · {{$rate->created}}</td></tr>
-@endforeach</tbody></table></div></section>
+<a class="btn quiet" href="{{$base}}/currency_rates">أسعار الصرف وسجل الإصدارات</a>
 @if(!$flow->active&&$owner)
 <form class="panel" method="post" action="{{$base}}/cc-config">@csrf<input type="hidden" name="op" value="enable">
 <label class="cc-check"><input required name="confirm" value="1" type="checkbox">راجعت البطاقات والصلاحيات والحسابات. تظل البيانات غير المرتبطة محجوبة عن الإدخال.</label><button>نسخ احتياطي وتفعيل المراجعة للمنشأة</button></form>
@@ -115,3 +110,4 @@ $chart=$flow->chart;
 @endif
 @endif
 </div>
+

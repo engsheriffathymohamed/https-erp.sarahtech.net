@@ -69,6 +69,12 @@ final class Ledger
                 foreach($db->table('entries')->where('doc',$original)->orderBy('id')->get() as $row) $entry($row->account,$row->entity,-$row->amount);
                 foreach($db->table('stock')->where('doc',$original)->orderBy('id')->get() as $row) $move($row->item,$row->store,-$row->qty);
                 foreach($db->table('lines')->where('doc',$original)->orderBy('id')->get(['item','units','price']) as $row) $lines[]=(array)$row;
+            } elseif(isset($this->flow['mixed'])){
+                foreach($this->flow['mixed'] as $part){
+                    $entry($part['account'],$part['entity'],$part['amount']);
+                    $total+=max(0,$part['amount']);
+                }
+                self::check($total<100000000000000,'إجمالي القيد يتجاوز الحد.');
             } elseif(isset($this->flow['pair'])){
                 $total=self::cents($data['amount']??null);
                 self::check($total>0,'راجع المبلغ.');
@@ -157,9 +163,9 @@ final class Ledger
             $doc=$db->table('documents')->insertGetId(compact('actor','date','type','total','party','currency','memo','token','paid','original')+(!empty($this->flow['created'])?['created_at'=>$this->flow['created']]:[]));
             $posted=[];
             $chart=new Chart;
-            foreach($entries as $line){
+            foreach($entries as $idx=>$line){
                 if(!$reverse&&in_array($line['account'],['cash','cash:110102'],true)){
-                    $key=TreasuryRoutes::posting($chart,$this->branch->slug,$this->flow['center']??'',(int)$line['entity'],$currency,$line['account']);
+                    $key=TreasuryRoutes::posting($chart,$this->branch->slug,$this->flow['center']??'',(int)$line['entity'],$this->flow['mixed'][$idx]['unit']??$currency,$line['account']);
                     $selected=in_array($type,['deposit','cash_transfer'],true)?($data['cash']??null):
                         (in_array($type,['payment','receipt'],true)?($data['party']??null):null);
                     if($selected && (int)$selected===$line['entity'] && Chart::fund((string)($data['gl']??'')))

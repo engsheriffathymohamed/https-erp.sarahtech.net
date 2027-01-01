@@ -68,11 +68,12 @@ final class TrialBalance
         $this->balanced=$this->differences===[0,0,0];
     }
 
-    public function export(string $slug)
+    public function export(string $slug,?CenterSystem $flow=null)
     {
         $p=$this->params;
         $filename=$slug.'-trial-'.$p['currency'].'-'.($p['from']?:'start').'-'.$p['to'].'-'.$p['level'].'-'.$p['scope'].'.csv';
-        return response()->streamDownload(function(){
+        $net=$flow?->active?$flow->netUSD($this->period):null;
+        return response()->streamDownload(function()use($net){
             $f=fopen('php://output','w');
             fwrite($f,"\xEF\xBB\xBF");
             $write=static function(array $line)use($f){
@@ -81,14 +82,16 @@ final class TrialBalance
             };
             $labels=['الفرع','العملة','من','حتى','العرض','رقم الحساب','اسم الحساب','الحالة'];
             foreach(self::PAIRS as $pair){$labels[]=$pair.' مدين';$labels[]=$pair.' دائن';}
+            if($net!==null)$labels[]='صافي الختامي USD';
             $write($labels);
             $p=$this->params;
             $head=[$this->branchName,$p['currency'],$p['from']?:'بداية التسجيل',$p['to'],$this->caption];
             foreach($this->rows as $row){
                 $n=$row['node'];
-                $write([...$head,$n['code'],$n['name'],$n['active']?'نشط':'موقوف',...array_map([Reports::class,'money'],$row['values'])]);
+                $usd=$net===null?[]:[array_key_exists($n['code'],$net)&&$net[$n['code']]===null?'':Reports::money($net[$n['code']]??0)];
+                $write([...$head,$n['code'],$n['name'],$n['active']?'نشط':'موقوف',...array_map([Reports::class,'money'],$row['values']),...$usd]);
             }
-            $write([...$head,'','الإجمالي','',...array_map([Reports::class,'money'],$this->totals)]);
+            $write([...$head,'','الإجمالي','',...array_map([Reports::class,'money'],$this->totals),...($net===null?[]:[in_array(null,$net,true)?'غير مكتمل':Reports::money(array_sum(array_intersect_key($net,array_flip([1,2,3,4,5]))))])]);
             fclose($f);
         },$filename,['Content-Type'=>'text/csv; charset=UTF-8','Cache-Control'=>'private, no-store']);
     }

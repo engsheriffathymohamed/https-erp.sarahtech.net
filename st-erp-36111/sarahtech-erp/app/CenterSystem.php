@@ -11,11 +11,11 @@ final class CenterSystem
     use CenterJournal, CenterReports;
     public const KINDS=['bank'=>'الحسابات البنكية','employee'=>'الموظفون','asset'=>'بطاقات الأصول'];
     public const TYPES=['manual'=>'قيد يومية','send'=>'إرسال لمركز','receive'=>'استلام من مركز'];
-    public const PAGES=['workshops'=>'بطاقات المراكز','matching'=>'التحويلات بين المراكز','valuation_usd'=>'تقارير المراكز بالدولار','performance'=>'متابعة الإدخال والمراجعة'];
+    public const PAGES=['currency_rates'=>'أسعار الصرف','workshops'=>'بطاقات المراكز','matching'=>'التحويلات بين المراكز','valuation_usd'=>'تقارير المراكز بالدولار','performance'=>'متابعة الإدخال والمراجعة'];
     public const DUTIES=['read'=>'اطلاع','enter'=>'إدخال','cash'=>'أمين خزينة','store'=>'أمين مخزن','review'=>'مراجعة','both'=>'إدخال ومراجعة'];
     public $db,$user,$branch,$role,$slug,$base,$chart;
     public array $cards=[],$allowed=[],$links=[],$duties=[],$currencies=[];
-    public bool $active=false,$limited=false;
+    public bool $active=false,$limited=false,$filterCenter=false;
     public static function exists($db):bool{
         return $db->table('sqlite_master')->where(['type'=>'table','name'=>'cc_state'])->exists();
     }
@@ -87,9 +87,12 @@ SQL);
             $this->event('تجهيز المراكز',basename($snapshot));
         });
     }
+    public function rateRight($id):bool{
+        return $this->user->owner||($this->role!=='viewer'&&isset($this->allowed[$id])&&in_array($this->user->id,$this->allowed[$id]['rate_users']??[],true));
+    }
     public function configure(Request $r){
         $db=$this->db;$action=$r->input('op');
-        abort_unless($this->user->owner||($action==='rate'&&$this->role==='manager'),403);
+        abort_unless($this->user->owner||($action==='rate'&&$this->role!=='viewer'),403);
         if($action==='prepare'){
             $r->validate(['confirm'=>'accepted']);
             $this->setup();
@@ -110,7 +113,7 @@ SQL);
                 $this->event('تفعيل المراجعة',basename($snap));
             });
         }elseif($action==='card'){
-            $v=$r->validate(['center'=>'nullable|digits_between:1,9','name'=>'required|string|max:80','site'=>'required|string|max:100','lead'=>'required|string|max:100','start'=>'required|date_format:Y-m-d','kind'=>'required|in:hq,workshop,pos','active'=>'required|in:1,0','future'=>'nullable|regex:/^[A-Z]{3}$/D','accounts'=>'required|array|min:1','accounts.*'=>'required|digits_between:1,10|distinct','people'=>'nullable|array','people.*'=>'nullable|in:read,enter,cash,store,review,both','whole'=>'nullable|array','whole.*'=>'integer|min:1','stamp'=>'required|string']);
+            $v=$r->validate(['center'=>'nullable|digits_between:1,9','name'=>'required|string|max:80','site'=>'required|string|max:100','lead'=>'required|string|max:100','start'=>'required|date_format:Y-m-d','kind'=>'required|in:hq,workshop,pos','active'=>'required|in:1,0','future'=>'nullable|regex:/^[A-Z]{3}$/D','accounts'=>'required|array|min:1','accounts.*'=>'required|digits_between:1,10|distinct','people'=>'nullable|array','people.*'=>'nullable|in:read,enter,cash,store,review,both','rate_users'=>'nullable|array','rate_users.*'=>'integer|min:1|distinct','whole'=>'nullable|array','whole.*'=>'integer|min:1','stamp'=>'required|string']);
             $centers=LocalBooks::centers($db);
             $id=$v['center']??null;
             if($id)self::check(isset($centers[$id]),'المركز غير موجود.');
@@ -130,9 +133,11 @@ SQL);
             $v['units']=$units;
             $v['whole']=array_map('intval',$v['whole']??[]);
             $v['people']=array_filter($v['people']??[]);
+            $v['rate_users']=array_map('intval',$v['rate_users']??[]);
+            self::check(!array_diff($v['rate_users'],array_keys($v['people'])),'يجب منح مسؤول الأسعار وصولًا إلى المركز.');
             foreach($v['people'] as $uid=>$d){
                 $role=DB::table('grants')->where(['branch'=>$this->slug,'staff_id'=>$uid])->value('role');
-                self::check($role&&($role!=='viewer'||$d==='read'),'راجع أدوار المستخدمين. المشاهدة لا تسمح بالاعتماد.');
+                self::check($role&&($role!=='viewer'||($d==='read'&&!in_array($uid,$v['rate_users']))),'راجع أدوار المستخدمين. المشاهدة لا تسمح بالاعتماد.');
             }
             $chart=new Chart;
             $v['accounts']=array_map('strval',$v['accounts']);
@@ -167,12 +172,16 @@ SQL);
             self::check(!$this->branch->closed||$v['effective']>$this->branch->closed,'الفترة مقفلة.');
             $old=$db->table('cc_rates')->where(['center'=>$v['center'],'unit'=>$v['unit']])->where('effective','<=',$v['finish'])->where('finish','>=',$v['effective'])->exists();
             self::check(!$old||!empty($v['reason']),'اكتب سبب إصدار معامل جديد للفترة المتداخلة.');
-            self::check($this->user->owner||$this->can($v['center'],'review'),'يتطلب إدخال المعامل تفويض المراجعة.');
-            $db->table('cc_rates')->insert($v+['actor'=>$this->user->login]);
+            abort_unless($this->rateRight($v['center']),403);
+            $db->transaction(function()use($db,$v){
+                $rateId=$db->table('cc_rates')->insertGetId($v+['actor'=>$this->user->login]);
+                $this->event('إصدار سعر صرف',[$rateId,$v]);
+            });
+            return redirect("$this->base/currency_rates")->with('ok','حُفظ إصدار جديد. لم تتغير أي قيود مرحلة.');
         }else abort(404);
         return redirect("$this->base/workshops")->with('ok','تم الحفظ. تبقى الحركات السابقة دون تغيير.');
     }
-    private function hasReviewer($id){
+    public function hasReviewer($id){
         foreach($this->cards[$id]['people'] as $uid=>$d){
             if(in_array($d,['both','review','enter','cash','store'])&&DB::table('staff')->join('grants','staff.id','=','grants.staff_id')->where(['staff.id'=>$uid,'active'=>1,'branch'=>$this->slug])->where('role','!=','viewer')->exists())return true;
         }
@@ -200,7 +209,7 @@ SQL);
                 'erp.kinds'=>config('erp.kinds')+self::KINDS,'erp.units'=>$this->currencies]);
     }
     public function scopeReads($page){
-        if(!$this->limited)return;
+        if(!$this->limited&&!$this->filterCenter)return;
         if(in_array($page,['settings','history','admin','overview','owner','backups','consolidated']))abort(403);
         if(isset(FinancePages::PAGES[$page])){
             abort_unless($this->whole(),403);
@@ -260,6 +269,7 @@ SQL);
                 $other=$center??'';
             }
         }
+        if($action==='finance'&&$r->input('kind')==='rate')abort_unless($this->user->owner,403);
         if(in_array($action,['closing','finance'])){
             abort_unless($this->whole(),403);
             if($action==='closing'&&in_array($r->input('mode'),['adjust','reverse']))return $this->adjustment($r);

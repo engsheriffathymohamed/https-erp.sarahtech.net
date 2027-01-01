@@ -30,6 +30,8 @@ final class FinancePages
             if($priorTo>=$from)$priorTo=\Carbon\CarbonImmutable::parse($from)->subDay()->toDateString();
         }
         $period=compact('from','to');
+        $usdAt=$group?null:Financials::displayUsd($db,$branch,$to);
+        $ctx['usdAt']=$usdAt;
         $unit=$group?'USD':$branch->currency;
         $book=$group?'master':$slug;
         $conn=$group?DB::connection():$db;
@@ -199,48 +201,58 @@ final class FinancePages
                 }
             }
         }
-        $dollar=[];$dollarError=null;
-        if(!$group&&$summary&&!empty($flow->active)&&$branch->currency!=='USD'){
+        $dollar=$group||$unit==='USD'?$summary:[];$dollarError=null;
+        $pastDollar=$unit==='USD'?$previous:[];
+        if($annual&&$priorAvailable&&$previous&&$unit!=='USD'){
+            try{$pastDollar=$db->transaction(fn()=>Financials::administrative($db,$branch,$priorFrom,$priorTo));}
+            catch(ValidationException|\Brick\Math\Exception\MathException|\ArithmeticError $e){
+                $dollarError='تعذّر تحويل فترة المقارنة. راجع الأسعار والبيانات.';
+            }
+        }
+        $ctx['pastDollar']=$pastDollar;
+        if(!$group&&$summary&&$branch->currency!=='USD'){
             try{$dollar=$db->transaction(fn()=>Financials::administrative($db,$branch,$from,$to));}
             catch(ValidationException $ex){$dollarError=array_values($ex->errors())[0][0];}
             catch(\Brick\Math\Exception\MathException|\ArithmeticError $ex){$dollarError='راجع معاملات الترجمة.';}
         }
         if($r->boolean('export') && $summary){
-            return response()->streamDownload(function()use($dollar,$summary,$titles,$group,$branch,$unit,$period,$members,$manual,$calc,$annual,$priorFrom,$priorTo,$previous,$notes,$oldNotes,$trialRows,$scopeWarnings,$restrict,$scope,$available,$priorAvailable,$review,$priorReview,$prevChecks,$schedule,$oldSchedule){
+            return response()->streamDownload(function()use($dollarError,$pastDollar,$usdAt,$dollar,$summary,$titles,$group,$branch,$unit,$period,$members,$manual,$calc,$annual,$priorFrom,$priorTo,$previous,$notes,$oldNotes,$trialRows,$scopeWarnings,$restrict,$scope,$available,$priorAvailable,$review,$priorReview,$prevChecks,$schedule,$oldSchedule){
                 $fh=fopen('php://output','w');fwrite($fh,"\xEF\xBB\xBF");
                 $write=static function(array $values)use($fh){
+                    $values=array_pad($values,8,'');
                     foreach($values as &$s)if(is_string($s)&& !is_numeric($s)&&preg_match('/^[\s\p{Cf}]*[=+@-]/u',$s))$s="'".$s;
                     fputcsv($fh,$values,',','"','');
                 };
-                $write(['الجهة','العملة','من','حتى','التقرير','البيان','المبلغ أو الإيضاح',...($dollar?['USD']:[])]);
+                $write(['الجهة','العملة','من','حتى','التقرير','البيان','المبلغ أو الإيضاح','USD']);
                 $head=[$group?($restrict?'فترات السيطرة الفعلية · أولي':'جميع المنشآت · أولي'):$branch->name,$unit,$period['from']?:'بداية التسجيل',$period['to']];
+                if(!empty($dollarError))$write([...$head,'سعر غير متاح','الدولار',$dollarError]);
                 $write([...$head,'حالة التقرير','مسودة للمراجعة','لا تمثل إقرار امتثال للمعايير الدولية']);
-                foreach($summary as $id=>$items)foreach($items as $label=>$amt)$write([...$head,$titles[$id]??Statements::HEAD[$id],$label,($available||!$annual)?Reports::money($amt):'غير متاح',...($dollar?[isset($dollar[$id][$label])?Reports::money($dollar[$id][$label]):'—']:[])]);
+                foreach($summary as $id=>$items)foreach($items as $label=>$amt)$write([...$head,$titles[$id]??Statements::HEAD[$id],$label,($available||!$annual)?Reports::money($amt):'غير متاح',($available||!$annual)&&isset($dollar[$id][$label])?Reports::money($dollar[$id][$label]):'—']);
                 foreach($review as $standard=>$message)$write([...$head,'مراجعة التطبيق',$standard,$message]);
-                foreach($schedule as $heading=>$rows)foreach($rows as $label=>$amt)$write([...$head,$heading,$label,$available?Reports::money($amt):'غير متاح']);
+                foreach($schedule as $heading=>$rows)foreach($rows as $label=>$amt)$write([...$head,$heading,$label,$available?Reports::money($amt):'غير متاح',$available?$usdAt($amt):'—']);
                 if($annual){
                     $past=[$branch->name,$unit,$priorFrom,$priorTo];
-                    foreach($previous as $id=>$items)foreach($items as $label=>$amt)$write([...$past,Statements::HEAD[$id],$label,$priorAvailable?Reports::money($amt):'غير متاح']);
+                    foreach($previous as $id=>$items)foreach($items as $label=>$amt)$write([...$past,Statements::HEAD[$id],$label,$priorAvailable?Reports::money($amt):'غير متاح',$priorAvailable&&isset($pastDollar[$id][$label])?Reports::money($pastDollar[$id][$label]):'—']);
                     foreach($prevChecks as $message)$write([...$past,'للمراجعة','الفترة السابقة',$message]);
                     foreach($priorReview as $standard=>$message)$write([...$past,'مراجعة التطبيق',$standard,$message]);
-                    foreach($oldSchedule as $heading=>$rows)foreach($rows as $label=>$amt)$write([...$past,$heading,$label,$priorAvailable?Reports::money($amt):'غير متاح']);
+                    foreach($oldSchedule as $heading=>$rows)foreach($rows as $label=>$amt)$write([...$past,$heading,$label,$priorAvailable?Reports::money($amt):'غير متاح',$priorAvailable?$usdAt($amt,$priorTo):'—']);
                     foreach(ClosingBook::TOPICS as $key=>$label){
                         $write([...$head,'إيضاحات',$label,$notes[$key]??'لم يكتمل']);
                         $write([...$past,'إيضاحات',$label,$oldNotes[$key]??'لم يكتمل']);
                     }
-                    foreach($calc->lossRows as $id=>$row)$write([...$head,'تقدير خسائر الائتمان','طرف #'.$id.' · '.($row[3]??'غير مقدّر'),isset($row[2])?Reports::money($row[2]):'—']);
-                    foreach($trialRows as $label=>$amount)$write([...$head,'ميزان العرض المعدل · المدين موجب',$label,Reports::money($amount)]);
+                    foreach($calc->lossRows as $id=>$row)$write([...$head,'تقدير خسائر الائتمان','طرف #'.$id.' · '.($row[3]??'غير مقدّر'),isset($row[2])?Reports::money($row[2]):'—',$usdAt($row[2]??null)]);
+                    foreach($trialRows as $label=>$amount)$write([...$head,'ميزان العرض المعدل · المدين موجب',$label,Reports::money($amount),$usdAt($amount)]);
                     foreach($calc->facts['adjust']??[] as $ref=>$entry)if($entry['date']>=$period['from'] && $entry['date']<=$period['to']){
-                        foreach($entry['lines'] as $gl=>$net)$write([...$head,'قيود التسوية · المدين موجب',$ref.' · '.$entry['date'].' · '.$gl.' · '.$entry['memo'],Reports::money($net)]);
+                        foreach($entry['lines'] as $gl=>$net)$write([...$head,'قيود التسوية · المدين موجب',$ref.' · '.$entry['date'].' · '.$gl.' · '.$entry['memo'],Reports::money($net),$usdAt($net,$entry['date'])]);
                     }
                 }
                 if(!$group)foreach($calc->checks as $msg)$write([...$head,'للمراجعة',$msg,'']);
-                if(!$group)foreach($calc->adjustments as $name=>$amount)$write([...$head,'تسويات التقارير',$name,Reports::money($amount)]);
+                if(!$group)foreach($calc->adjustments as $name=>$amount)$write([...$head,'تسويات التقارير',$name,Reports::money($amount),$usdAt($amount)]);
                 if($group){
                     foreach($scopeWarnings as $msg)$write([...$head,'مراجعة النطاق',$msg,'']);
                     foreach($scope as $k=>$a)$write([...$head,'نطاق الملكية',$k.' · '.ClosingBook::STATUS[$a['status']].' · '.$a['date'],$a['share']===null?'—':Reports::money($a['share']).'%']);
-                    foreach($members as $row)$write([...$head,'نتائج قبل الاستبعاد',$row[0],Reports::money($row[1])]);
-                    foreach($manual as $ref=>$e)$write([...$head,'استبعادات',$ref.' '.$e['debit'].' / '.$e['credit'].' '.$e['memo'],Reports::money($e['amount'])]);
+                    foreach($members as $row)$write([...$head,'نتائج قبل الاستبعاد',$row[0],Reports::money($row[1]),Reports::money($row[1])]);
+                    foreach($manual as $ref=>$e)$write([...$head,'استبعادات',$ref.' '.$e['debit'].' / '.$e['credit'].' '.$e['memo'],Reports::money($e['amount']),Reports::money($e['amount'])]);
                 }
                 fclose($fh);
             },($group?'group':$slug)."-$page-$to.csv",['Content-Type'=>'text/csv; charset=UTF-8']);

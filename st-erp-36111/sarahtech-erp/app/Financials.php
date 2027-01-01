@@ -112,6 +112,30 @@ final class Financials
     }
     private array $tickets=[],$ccRates=[],$ccCards=[];
     private bool $management=false;
+    private int $exchangeCashEffect=0;
+    private array $grossUsd=[],$capitalUsd=['capital'=>0,'oci'=>0,'draw'=>0];
+    // Separate display-only converter for schedules. Refuse ambiguous or missing prices.
+    public static function displayUsd($db,$branch,$cutoff):\Closure{
+        $context=new self($db,$branch,'',$cutoff,false);
+        $context->management=true;
+        $context->ccCards=CenterSystem::exists($db)?CenterSystem::cardsFor($db):[];
+        $known=[];
+        return static function(?int $amount,?string $date=null,?int $doc=null)use($context,$cutoff,&$known):string{
+            if($amount===null)return '—';
+            if($amount===0||$context->currency==='USD')return Reports::money($amount);
+            $date??=$cutoff;
+            try{
+                $context->ticket=$doc?($context->tickets[$doc]??null):null;
+                $key=$doc?'#'.$doc:$date;
+                if(!array_key_exists($key,$known)){
+                    $known[$key]=null;
+                    $known[$key]=$context->rate($date);
+                }
+                if(!$known[$key])return '—';
+                return Reports::money(Dec::of($amount)->dividedBy($known[$key],0,Round::HalfUp)->toInt());
+            }catch(\Illuminate\Validation\ValidationException|\Brick\Math\Exception\MathException|\ArithmeticError $e){return '—';}
+        };
+    }
     public static function administrative($db,$branch,$from,$to):array{
         $x=new self($db,$branch,$from,$to,true);
         $x->management=true;
@@ -119,6 +143,22 @@ final class Financials
         $x->run();
         ['b'=>$b,'p'=>$p,'f'=>$f]=$x->translated();
         $result=Statements::make($b,$p,$f,null);
+        foreach(['operating','investing','financing'] as $bucket){
+            $name=FinData::FLOWS[$bucket];
+            $result['cashflows']["مقبوضات $name"]=$x->grossUsd[$bucket]['in']??0;
+            $result['cashflows']["مدفوعات $name"]=$x->grossUsd[$bucket]['out']??0;
+        }
+        $m=$x->capitalUsd;
+        $end=$result['position']['إجمالي حقوق الملكية'];
+        $result['equity']+=['رأس المال والتأسيس أول الفترة'=>$b['capital']-$m['capital'],'المسحوبات والتوزيعات السابقة'=>$b['draw']-$m['draw'],
+            'النتائج المتراكمة أول الفترة'=>$b['prior'],'الاحتياطي أول الفترة'=>$b['oci']-$m['oci'],
+            'رصيد أول الفترة'=>$b['capital']+$b['prior']+$b['oci']+$b['draw']-array_sum($m),
+            'حركة رأس المال وأرصدة التأسيس'=>$m['capital'],'توزيعات ومسحوبات الفترة'=>$m['draw'],'الربح أو الخسارة'=>$b['result'],
+            'حركة الدخل الشامل الآخر'=>$m['oci'],'رأس المال والتأسيس آخر الفترة'=>$b['capital'],
+            'رصيد المسحوبات والتوزيعات'=>$b['draw'],'نتائج متراكمة آخر الفترة'=>$b['prior']+$b['result'],
+            'الاحتياطي آخر الفترة'=>$b['oci'],'احتياطي ترجمة العرض'=>$b['translation'],'حقوق الملكية آخر الفترة'=>$end];
+        $result['comprehensive']['فائض إعادة التقييم بعد أثر الضريبة المسجل']=$m['oci'];
+        $result['comprehensive']['إجمالي الدخل الشامل']=$b['result']+$m['oci'];
         $result['valuation']=['تكلفة المخزون قبل الانخفاض'=>$b['inv'],'انخفاض الرصيد'=>$b['reserve'],'قيمة المخزون في نهاية الفترة'=>$b['inv']+$b['reserve'],'تكلفة المبيعات خلال الفترة'=>-$p['cost']];
         $result['assets']=['تكلفة الأصول'=>$b['fixed'],'مجمع الإهلاك'=>-$b['accum'],'صافي القيمة الدفترية'=>$b['fixed']+$b['accum'],'إهلاك الفترة'=>-$p['depr']];
         $result['exchange']=['صافي ربح أو خسارة الصرف للفترة'=>$p['fx']];
@@ -167,6 +207,7 @@ final class Financials
         $this->b['capital']+=$n;
         if($date>=$this->from)$this->movements['capital']+=$n;
         if($this->group)$this->usdEquity+=$this->usd($n,$date);
+        if($this->management&&$date>=$this->from)$this->capitalUsd['capital']+=$this->usd($n,$date);
     }
     private function monetary(string $key,int $n,int $orig,string $currency):void{
         $this->b[$key] += ($key==='interAP'?-$n:$n);
@@ -261,6 +302,7 @@ final class Financials
                     if(isset($this->usdReserves[$bucket])){
                         if($date>=$this->from)$this->movements[$bucket]-=$amt;
                         if($this->group)$this->usdReserves[$bucket]-=$this->usd($amt,$date);
+                        if($this->management&&$date>=$this->from)$this->capitalUsd[$bucket]-=$this->usd($amt,$date);
                     }
                 }
             }
@@ -278,12 +320,14 @@ final class Financials
         $db->table('documents')->where('id','<=',$last)->where('date','<=',$this->to)->orderBy('date')->orderBy('id')->chunk(300,function($docs)use(&$opened,&$priorFX,$db){
             $ids=$docs->pluck('id')->all();
             foreach(['entries','stock','lines'] as $table)$data[$table]=$db->table($table)->whereIn('doc',$ids)->orderBy('id')->get()->groupBy('doc');
+            $native=FxLines::exists($db)?$db->table('cc_entry_fx as f')->join('entries as e','e.id','=','f.entry_id')
+                ->whereIn('e.doc',$ids)->get(['f.*'])->keyBy('entry_id')->all():[];
             foreach($docs as $d){
                 $this->measureBefore($d->date);
                 if(!$opened && $d->date>=$this->from){$priorFX=$this->opening();$opened=true;}
                 $this->historyAvailable=true;
                 $this->setTicket($d->id);
-                $this->record($d,$data['entries'][$d->id]??[],$data['stock'][$d->id]??[],$data['lines'][$d->id]??[]);
+                $this->record($d,$data['entries'][$d->id]??[],$data['stock'][$d->id]??[],$data['lines'][$d->id]??[],$native);
                 $this->ticket=null;
             }
         });
@@ -319,7 +363,7 @@ final class Financials
         $this->entriesForReporting();
         $this->b['result']=array_sum($this->p);
         $this->flow['end']=$this->b['cash'];
-        $this->flow['effect']=$this->cashFx('after')-($this->cashFx('before')??0);
+        $this->flow['effect']=$this->exchangeCashEffect+$this->cashFx('after')-($this->cashFx('before')??0);
         self::checkTotals($this->b,$this->flow);
         foreach(FinData::FLOWS as $key=>$name){
             FinData::require(array_sum($this->gross[$key]??[])===$this->flow[$key],"راجع إجمالي المقبوضات والمدفوعات في $name.");
@@ -328,7 +372,7 @@ final class Financials
         $this->adjustments=['من تكلفة المباع · فروق مرتجعات الشراء'=>-$this->returnVariance,'تغير انخفاض المخزون عبر النتيجة'=>$this->p['nrv'],'أثر خسائر الائتمان'=>$this->p['creditLoss'],'مشتريات الفترة المنقولة للمخزون'=>$this->originalPurchases,'تكلفة المبيعات المعترف بها'=>-$this->p['cost'],
             'مصروفات الفترة قبل الرسملة'=>$this->originalExpenses,'مصروفات أُعيد تصنيفها كأصول'=>$this->capitalized,'إهلاك الفترة'=>-$this->p['depr'],'فرق العملة للفترة'=>$this->p['fx']];
     }
-    private function record(object $d,$entries,$stock,$lines):void{
+    private function record(object $d,$entries,$stock,$lines,$native=[]):void{
         $id=$d->id;$date=$d->date;$in=$date>=$this->from;
         $reverse=in_array($d->type,['return','void'],true);
         $origin=$reverse?$d->original:$id;
@@ -346,13 +390,15 @@ final class Financials
             foreach($lines as $l)$total+=$l->price*$l->units;
             FinData::require($total===$d->total && $total>0,"إجمالي البنود لا يطابق الفاتورة #$id.");
         }
-        $cash=0;$cashBase=0;$sum=0;$translated=0;$purchase=0;
+        $cash=0;$cashBase=0;$feeBase=0;$feeUsd=0;$sum=0;$translated=0;$purchase=0;
         $asset=isset($this->assetDocs[$origin]);
         $category=$asset?'investing':($this->facts['class'][$origin]['category']??($type==='deposit'?'initial':'operating'));
         foreach($entries as $e){
             $key=explode(':',$e->account,2)[0];
             $balance=(int)$e->amount;
-            $v=$this->local($balance,$d->currency,$date);
+            $original=$native[$e->id]->native??$balance;
+            $iso=$native[$e->id]->unit??$d->currency;
+            $v=$this->local($original,$iso,$date);
             if($balance>0)$gross+=$balance;
             if($key===($type==='purchase'?'purchases':'sales'))$billed+=$balance;
             $sum+=$balance;$translated+=$v;
@@ -360,6 +406,10 @@ final class Financials
                 case 'cc':
                     $gl=explode(':',$e->account)[1];
                     if($gl==='110301'&&$shipment)break;
+                    if(in_array($type,['cash_transfer','send','receive'],true)&&$gl==='5501'){
+                        $feeBase+=$v;
+                        $feeUsd+=$balance;
+                    }
                     $bucket=match($gl){
                         '110103','110302','110406'=>'otherCurrent',
                         '120101','120102','120103','120104','120105'=>'fixed',
@@ -368,7 +418,7 @@ final class Financials
                     FinData::require($bucket!==null,"راجع تصنيف الحساب $gl.");
                     if(in_array($bucket,['interAR','interAP'],true) && !$shipment){
                         // A cash advance is a monetary receivable/payable. Retain signed foreign amounts for FX.
-                        $this->monetary($bucket,$v,$balance,$d->currency);
+                        $this->monetary($bucket,$v,$original,$iso);
                         if(in_array($type,['send','receive'],true) && !isset($this->facts['class'][$origin])){
                             $category=$type==='send'?'investing':'financing';
                             if($in)$this->checks[]="اعتمد تصنيف التحويل البيني #$origin في مدخلات التقارير. عُرض مؤقتًا كسلفة نقدية. راجع غرض التحويل.";
@@ -393,18 +443,19 @@ final class Financials
                         if(isset($this->usdReserves[$bucket])){
                             if($in)$this->movements[$bucket]-=$v;
                             if($this->group)$this->usdReserves[$bucket]-=$this->usd($v,$date);
+                        if($this->management&&$date>=$this->from)$this->capitalUsd[$bucket]-=$this->usd($v,$date);
                         }
                     }
                     break;
                 case 'cash':
-                    $this->monetary('cash',$v,$balance,$d->currency);$cash+=$balance;$cashBase+=$v;break;
+                    $this->monetary('cash',$v,$original,$iso);$cash+=$balance;$cashBase+=$v;break;
                 case 'party':
                     $kind=$this->alloc[$e->entity]??=$this->db->table('entities')->where('id',$e->entity)->value('kind');
                     FinData::require(in_array($kind,['customer','rep','supplier'],true),"طرف غير صحيح للمستند #$id.");
                     $k=$kind==='supplier'?'ap':'ar';
-                    $unit=$this->ticket&&$this->currency!==$d->currency?$d->currency.'/'.$this->ticket->center:$d->currency;
-                    $this->byParty[$k][$unit][$e->entity]=($this->byParty[$k][$unit][$e->entity]??0)+$balance;
-                    $this->monetary($k,$v,$balance,$d->currency);break;
+                    $unit=$this->ticket&&$this->currency!==$iso?$iso.'/'.$this->ticket->center:$iso;
+                    $this->byParty[$k][$unit][$e->entity]=($this->byParty[$k][$unit][$e->entity]??0)+$original;
+                    $this->monetary($k,$v,$original,$iso);break;
                 case 'opening':$this->capital(-$v,$date);break;
                 case 'purchases':$purchase+=$v;if($in)$this->originalPurchases+=$v;break;
                 case 'sales':case 'discount':case 'income':
@@ -429,20 +480,45 @@ final class Financials
                 default:FinData::require(false,"لا يوجد تصنيف للحركة #$id.");
             }
         }
+        if(!$sum&&$translated&&$d->currency==='USD'&&in_array($type,['manual','cash_transfer','send','receive'],true)&&$this->ticket){
+            $this->pnl('fx',$translated,$date);
+            $this->advisories[count($this->checks)]=true;
+            $this->checks[]="فرق تحويل إلى العملة الوظيفية #$id · ".Reports::money($translated)." $this->currency";
+            $translated=0;
+        }
         FinData::require(!$sum && !$translated,"المستند #$id غير متوازن.");
         FinData::require($gross===($d->total+($invoice?$d->paid:0)),"قيمة القيد لا تطابق المستند #$id.");
         if($invoice){
             $sign=($type==='purchase'?-1:1)*($reverse?-1:1);
             FinData::require($billed===-$sign*$d->total && $cash===$sign*$d->paid,"راجع الحساب والتحصيل في الفاتورة #$id.");
         }
-        if($in && $cash){
-            if(!$asset && !isset($this->facts['class'][$origin]) && in_array($type,['income','expense','receipt','payment','deposit'],true)){
+        if($in&&$type==='cash_transfer'&&$d->currency==='USD'&&$this->ticket){
+            // The principal stays in cash. Only the separate fee enters cash flows.
+            $this->exchangeCashEffect+=$cashBase+$feeBase;
+            $cashBase=-$feeBase;
+            $cash=-$feeUsd;
+        }
+        if($in&&$feeBase&&in_array($type,['send','receive'],true)){
+            // Split the actual bank cash into principal and bank charges exactly once.
+            $this->flow['operating']-=$feeBase;
+            $this->gross['operating']['out']=($this->gross['operating']['out']??0)-$feeBase;
+            if($this->group)$this->usdFlow['operating']-=$feeUsd;
+            $this->grossUsd['operating']['out']=($this->grossUsd['operating']['out']??0)-$feeUsd;
+            $cashBase+=$feeBase;
+            $cash+=$feeUsd;
+        }
+        if($in && ($cash||$cashBase)){
+            if(!$asset && !isset($this->facts['class'][$origin]) && in_array($type,['income','expense','receipt','payment','deposit','manual'],true)){
                 $this->reviewFlags['uncategorized']=($this->reviewFlags['uncategorized']??0)+1;
             }
             $this->flow[$category]+=$cashBase;
             $sign=$cashBase>0?'in':'out';
             $this->gross[$category][$sign]=($this->gross[$category][$sign]??0)+$cashBase;
-            if($this->group)$this->usdFlow[$category]+=$d->currency==='USD'?$cash:$this->usd($cashBase,$date);
+            if($this->group){
+                $converted=$d->currency==='USD'?$cash:$this->usd($cashBase,$date);
+                $this->usdFlow[$category]+=$converted;
+                $this->grossUsd[$category][$sign]=($this->grossUsd[$category][$sign]??0)+$converted;
+            }
         }
         if(count($stock))$this->stock($d,$type,$origin,$reverse,$stock,$lines,$purchase);
     }

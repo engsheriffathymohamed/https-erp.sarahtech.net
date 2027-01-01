@@ -81,11 +81,17 @@ $fmt=fn($n)=>$money((int)$n);
 @if($annual)<a href="{{$base}}/closing?to={{$to}}">تسجيل الإيضاحات وتسويات الفترة</a>@endif
 </details>
 @endif
+@if(!$group&&$summary)
+@if($unit!=='USD')
+<label class="cc-check no-paper"><input type="checkbox" checked onchange="document.querySelectorAll('.fins .local-report,.fins [data-local]').forEach(e=>e.hidden=!this.checked)"> إظهار عملة المنشأة</label>
+@endif
+<p class="note">التقييم بالدولار إداري. تستخدم القوائم أسعار الحركات والأرصدة، وتُعرض التفاصيل المساعدة بسعر نهاية فترتها أو يوم الحركة المؤرخة. تعني «—» غياب قيمة أو سعر موثّق. لا تجمع أعمدة العرض معًا.</p>
+@if(!empty($dollarError))<p class="hint">لم يكتمل التقييم بالدولار · {{$dollarError}}</p>@endif
+@endif
 @if($annual && $summary)
 @include('annual')
 @else
-@if(!empty($dollarError))<p class="hint">لم يكتمل التقييم بالدولار · {{$dollarError}}</p>@endif
-@if(!empty($dollar))<label class="cc-check"><input type="checkbox" checked onchange="document.querySelectorAll('.local-report').forEach(e=>e.hidden=!this.checked)"> إظهار مبلغ المنشأة · تقييم الدولار إداري</label>@endif
+
 @foreach($summary as $sid=>$items)
 @php
 $highlights = match($sid){
@@ -96,16 +102,16 @@ $highlights = match($sid){
 };
 @endphp
 @if(count($highlights)===3 && !array_diff($highlights,array_keys($items)))
-<div class="highlights" aria-label="ملخص {{$names[$sid]}}" role="group">
+<div class="highlights" data-local aria-label="ملخص {{$names[$sid]}}" role="group">
 @foreach($highlights as $highlight)
 <div><span>{{$highlight}}</span><bdi dir="ltr" class="amount {{$items[$highlight]<0?'minus':''}}">{{$fmt($items[$highlight])}} <small>{{$unit}}</small></bdi></div>
 @endforeach
 </div>
 @endif
 <section class="panel sheet">
-<div class="head"><h2>{{$names[$sid]}}</h2><small>{{$unit}} {{!empty($dollar)?' / USD':''}}</small></div>
+<div class="head"><h2>{{$names[$sid]}}</h2><small>{{$unit}} {{!$group&&$unit!=='USD'?' / USD':''}}</small></div>
 @foreach($items as $label=>$amt)
-<div class="row {{($loop->last||str_starts_with($label,'إجمالي')||str_starts_with($label,'مجمل'))?'strong':''}}"><span>{{$label}}</span><bdi class="amount local-report {{$amt<0?'minus':''}}">{{$fmt($amt)}}</bdi>@if(!empty($dollar))<bdi class="amount">{{isset($dollar[$sid][$label])?$fmt($dollar[$sid][$label]):'—'}} USD</bdi>@endif</div>
+<div class="row {{($loop->last||str_starts_with($label,'إجمالي')||str_starts_with($label,'مجمل'))?'strong':''}}"><span>{{$label}}</span><bdi class="amount local-report {{$amt<0?'minus':''}}">{{$fmt($amt)}}</bdi>@if(!$group&&$unit!=='USD')<bdi class="amount">{{isset($dollar[$sid][$label])?$fmt($dollar[$sid][$label]):'—'}} USD</bdi>@endif</div>
 @endforeach
 @if($sid==='position')<small class="note">تظهر أرصدة العملاء الدائنة والموردين المدينة منفصلة لكل طرف وعملة. راجع التبويب قبل الاعتماد.</small>@endif
 @if($sid==='cashflows')<small class="note">التدفقات من حركات الخزائن مباشرة. التحويلات بين الخزائن لا تغيّر الصافي. تُفصل الأرصدة الافتتاحية عن النشاط وتُعرض السلف النقدية بين المنشآت مؤقتًا كاستثمار لدى المرسل وتمويل لدى المستلم. اعتمد التصنيف الفعلي في مدخلات التقارير. شراء المعدات استثماري.</small>@endif
@@ -115,10 +121,10 @@ $highlights = match($sid){
 @foreach($schedule??[] as $heading=>$lines)
 <section class="panel sheet">
 <div class="head"><h2>{{$heading}}</h2><small>{{$unit}}</small></div>
-<div class="scroll"><table><thead><tr><th>بيان الحركة</th><th>الحالية</th>@if($annual)<th>السابقة</th>@endif</tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>بيان الحركة</th><th data-local>الحالية</th>@if($annual)<th data-local>السابقة</th><th>السابقة USD</th>@endif<th>الحالية USD</th></tr></thead><tbody>
 @foreach($lines as $caption=>$amount)
-<tr><td>{{$caption}}</td><td><bdi>{{$available?$fmt($amount):'—'}}</bdi></td>
-@if($annual)<td><bdi>{{$priorAvailable?$fmt($oldSchedule[$heading][$caption]):'—'}}</bdi></td>@endif</tr>
+<tr><td>{{$caption}}</td><td data-local><bdi>{{$available?$fmt($amount):'—'}}</bdi></td>
+@if($annual)<td data-local><bdi>{{$priorAvailable?$fmt($oldSchedule[$heading][$caption]):'—'}}</bdi></td><td>{{$priorAvailable?$usdAt($oldSchedule[$heading][$caption],$priorTo):'—'}}</td>@endif<td>{{$available?$usdAt($amount):'—'}}</td></tr>
 @endforeach
 </tbody></table></div>
 </section>
@@ -126,50 +132,50 @@ $highlights = match($sid){
 @if($page==='valuation')
 <section class="panel"><h2>متوسط التكلفة المتحرك حسب المخزن</h2>
 <p>تغيّر الواردات المتوسط. يخرج الصنف بتكلفة المخزن عند الصرف، وينتقل إلى المخزن الآخر بالقيمة نفسها. الرقم المعروض للوحدة مقرّب.</p>
-<div class="scroll"><table><thead><tr><th>الصنف</th><th>المخزن</th><th>الكمية</th><th>المتوسط</th><th>التكلفة</th><th>الانخفاض</th><th>صافي القيمة</th><th>آخر تقييم</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>الصنف</th><th>المخزن</th><th>الكمية</th><th data-local>المتوسط</th><th data-local>التكلفة</th><th data-local>الانخفاض</th><th data-local>صافي القيمة</th><th>آخر تقييم</th><th>صافي القيمة USD</th></tr></thead><tbody>
 @forelse($calc->inventory as $item)
-<tr><td>{{$entities[$item['item']]}}</td><td>{{$entities[$item['store']]}}</td><td>{{$item['qty']}}</td><td>{{$item['qty']?$fmt(\App\Financials::ratio($item['value'],1,$item['qty'])):'—'}}</td><td>{{$fmt($item['value'])}}</td><td>{{$fmt($item['reserve'])}}</td><td>{{$fmt($item['value']-$item['reserve'])}}</td><td>{{$item['measured']??'لم يقيّم'}}</td></tr>
-@empty<tr><td colspan="8" class="empty">لا توجد حركات مخزون.</td></tr>@endforelse
+<tr><td>{{$entities[$item['item']]}}</td><td>{{$entities[$item['store']]}}</td><td>{{$item['qty']}}</td><td data-local>{{$item['qty']?$fmt(\App\Financials::ratio($item['value'],1,$item['qty'])):'—'}}</td><td data-local>{{$fmt($item['value'])}}</td><td data-local>{{$fmt($item['reserve'])}}</td><td data-local>{{$fmt($item['value']-$item['reserve'])}}</td><td>{{$item['measured']??'لم يقيّم'}}</td><td><bdi>{{$usdAt($item['value']-$item['reserve'])}}</bdi></td></tr>
+@empty<tr><td colspan="9" class="empty">لا توجد حركات مخزون.</td></tr>@endforelse
 </tbody></table></div></section>
 <section class="panel"><h2>حركات التكلفة خلال الفترة</h2>
-<div class="scroll"><table><thead><tr><th>التاريخ</th><th>المستند</th><th>الصنف</th><th>المخزن</th><th>الكمية</th><th>تغيّر القيمة</th><th>تكلفة المبيعات</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>التاريخ</th><th>المستند</th><th>الصنف</th><th>المخزن</th><th>الكمية</th><th data-local>تغيّر القيمة</th><th data-local>تكلفة المبيعات</th><th>تكلفة المبيعات USD</th></tr></thead><tbody>
 @foreach($calc->moves as $m)
 <tr><td>{{$m[0]}}</td><td><a href="{{$base}}/detail?id={{$m[1]}}">{{config('erp.types')[$m[2]]}} #{{$m[1]}}</a></td>
 <td>{{$entities[$m[3]]}}</td><td>{{$entities[$m[4]]}} @if($m[8]) ↔ {{$entities[$m[8]]}} @endif</td>
-<td><bdi>{{$m[5]}}</bdi></td><td><bdi>{{$fmt($m[6])}}</bdi></td><td><bdi>{{$fmt($m[7])}}</bdi></td></tr>
+<td><bdi>{{$m[5]}}</bdi></td><td data-local><bdi>{{$fmt($m[6])}}</bdi></td><td data-local><bdi>{{$fmt($m[7])}}</bdi></td><td><bdi>{{$usdAt($m[7],$m[0],$m[1])}}</bdi></td></tr>
 @endforeach
 </tbody></table></div></section>
 @elseif($page==='assets')
 <section class="panel"><h2>سجل الأصول</h2>
 <p>إهلاك بالقسط الثابت في نهاية كل شهر بدءًا من شهر التشغيل وحتى استنفاد التكلفة القابلة للإهلاك، مع مراعاة قيمة الخردة.</p>
-<div class="scroll"><table><thead><tr><th>الأصل</th><th>بدء الاستخدام</th><th>التكلفة</th><th>الخردة</th><th>الأشهر</th><th>إهلاك الفترة</th><th>المجمع</th><th>صافي الدفترية</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>الأصل</th><th>بدء الاستخدام</th><th data-local>التكلفة</th><th data-local>الخردة</th><th>الأشهر</th><th data-local>إهلاك الفترة</th><th data-local>المجمع</th><th data-local>صافي الدفترية</th><th>صافي الدفترية USD</th></tr></thead><tbody>
 @forelse($calc->assets as $code=>$a)
 <tr><td>{{$code}} · {{$a['name']}} @if($a['doc'])<a href="{{$base}}/detail?id={{$a['doc']}}">#{{$a['doc']}}</a>@endif</td><td>{{$a['date']}}</td>
-<td>{{$fmt($a['cost'])}}</td><td>{{$fmt($a['residual'])}}</td><td><bdi>{{$a['monthsUsed']}} / {{$a['months']}}</bdi></td>
-<td>{{$fmt($a['period'])}}</td><td>{{$fmt($a['cum'])}}</td><td>{{$fmt($a['book'])}}</td></tr>
-@empty<tr><td colspan="8" class="empty">لا توجد أصول بدأ استخدامها حتى هذا التاريخ.</td></tr>@endforelse
+<td data-local>{{$fmt($a['cost'])}}</td><td data-local>{{$fmt($a['residual'])}}</td><td><bdi>{{$a['monthsUsed']}} / {{$a['months']}}</bdi></td>
+<td data-local>{{$fmt($a['period'])}}</td><td data-local>{{$fmt($a['cum'])}}</td><td data-local>{{$fmt($a['book'])}}</td><td><bdi>{{$usdAt($a['book'])}}</bdi></td></tr>
+@empty<tr><td colspan="9" class="empty">لا توجد أصول بدأ استخدامها حتى هذا التاريخ.</td></tr>@endforelse
 </tbody></table></div></section>
 @elseif($page==='exchange')
 <section class="panel"><h2>إعادة تقييم الأرصدة بالعملات الأجنبية</h2><p>تُحوّل العمليات بسعر يومها، وتُقيّم الأرصدة النقدية بسعر الإقفال. يشمل صافي الفترة فروق التسوية وإعادة التقييم بعد استبعاد فرق أول المدة. تظهر التزامات الموردين بإشارة دائنة سالبة.</p>
-<div class="scroll"><table><thead><tr><th>الحساب</th><th>رصيد العملة</th><th>القيمة التاريخية</th><th>قيمة الإقفال</th><th>الفرق السابق</th><th>فرق الإقفال</th><th>أثر الفترة</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>الحساب</th><th>رصيد العملة</th><th data-local>القيمة التاريخية</th><th data-local>قيمة الإقفال</th><th data-local>الفرق السابق</th><th data-local>فرق الإقفال</th><th data-local>أثر الفترة</th><th>أثر الفترة USD</th></tr></thead><tbody>
 @foreach($calc->fx as $key=>$rateRow)
 @php($name=(\App\Financials::MONEY[explode(':',$key)[0]]??$key).' · '.(explode(':',$key)[1]??'USD'))
 @php($x=$calc->fx[$key]['after'])
 @php($prev=$calc->fx[$key]['before'][3]??0)
-<tr><td>{{$name}}</td>@foreach([$x[0],$x[1],$x[2],$prev,$x[3],$x[3]-$prev] as $value)<td><bdi>{{$fmt($value)}}</bdi></td>@endforeach</tr>
+<tr><td>{{$name}}</td>@foreach([$x[0],$x[1],$x[2],$prev,$x[3],$x[3]-$prev] as $value)<td @if(!$loop->first) data-local @endif><bdi>{{$fmt($value)}}</bdi></td>@endforeach<td><bdi>{{$usdAt($x[3]-$prev)}}</bdi></td></tr>
 @endforeach
 </tbody></table></div>
 <small>يشمل صافي الفرق أيضًا فروق مرتجعات الشراء وأرباح وخسائر الصرف المسجلة في حساباتها المخصصة. راجع عدم تكرار الأثر الآلي.</small></section>
 @endif
 <section class="panel"><h2>تسويات التقارير · {{$unit}}</h2>
-@foreach($calc->adjustments as $label=>$v)<div class="row"><span>{{$label}}</span><bdi>{{$fmt($v)}}</bdi></div>@endforeach
+@foreach($calc->adjustments as $label=>$v)<div class="row"><span>{{$label}}</span><bdi data-local>{{$fmt($v)}}</bdi><bdi>{{$usdAt($v)}} USD</bdi></div>@endforeach
 <small>تُستبعد المشتريات من مصروف الفترة ويُحمّل المباع بتكلفته. تبقى الكمية غير المباعة في المخزون.</small>
 </section>
 @endif
 @if($group && $summary)
 <section class="panel"><h2>مساهمات المنشآت قبل الاستبعاد · USD</h2>
 <p>تُترجم الأصول والالتزامات بسعر الإقفال، والحركات بسعر يومها، ويُعرض فرق الترجمة منفصلًا عن صافي النتيجة. يجب مراجعة فروق الترجمة وأثر تحويل التدفقات البينية.</p>
-<div class="scroll"><table><thead><tr><th>الفرع</th><th>النتيجة</th><th>النقدية</th><th>فرق الترجمة</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>الفرع</th><th>النتيجة</th><th>النقدية</th><th>فرق الترجمة USD</th></tr></thead><tbody>
 @foreach($members as $key=>$m)<tr><td>{{$m[0]}}</td>@foreach(array_slice($m,1) as $n)<td><bdi>{{$fmt($n)}}</bdi></td>@endforeach</tr>@endforeach
 </tbody></table></div></section>
 @endif

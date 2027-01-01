@@ -44,11 +44,11 @@ $icons=[
 'due'=>'M15 21a7 7 0 0 0-14 0 M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M16 4a4 4 0 0 1 0 8 M17 15q5 0 5 6',
 'filter'=>'M3 5h18l-7 8v6l-4 2v-8z',
 'overview'=>'M3 20V9h4v11z M10 20V3h4v17z M17 20v-8h4v8z'];
-$branchList = !$user->owner && $page==='dashboard' && request()->query('branches')==='all';
-$allBranches = $page==='overview' || $branchList;
-$allLink = $base.($user->owner?'/overview':'/dashboard?branches=all');
-if($branchList)$title='الفروع المتاحة';
+$branchList=$range->group;
+$allBranches=$range->group;
+$custom=isset($combined)||isset($notice);
 $reportMeta=null;
+if(!$custom){
 if(in_array($page,['trial','ledger'],true)){
     $reportMeta=$page==='trial'?$trial->period:$book->filters;
     $reportMeta['basis']='قيود مرحّلة';
@@ -60,6 +60,7 @@ if(in_array($page,['trial','ledger'],true)){
     $reportMeta=['from'=>request('from'),'to'=>request('to')?:'آخر حركة','currency'=>$page==='inventory'?'':(request('currency')?:'كل عملة على حدة'),'basis'=>$page==='inventory'?'كميات المخزون':'حركات مرحّلة'];
 }elseif(in_array($page,['income_statement','position','cashflows','valuation','assets','exchange','annual','consolidated'],true)){
     $reportMeta=['from'=>$from,'to'=>$to,'currency'=>$unit,'basis'=>$page==='consolidated'?'تجميع أولي للمراجعة':'مسودة بعد تسويات العرض'];
+}
 }
 @endphp
 <body data-page="{{$page}}">
@@ -76,12 +77,13 @@ if(in_array($page,['trial','ledger'],true)){
 @php($activeSection='المستندات')
 @php($visiblePages=[])
 <nav id="app-links" aria-label="جميع الشاشات">
-@foreach(['العمل اليومي'=>['dashboard','new','documents','catalog','workshops','matching','journal','performance','guide'],'التقارير'=>['inventory','accounts','cash','ledger','chart','valuation_usd','trial','dues'],'القوائم المالية'=>['income_statement','position','cashflows','valuation','assets','exchange','centers','annual','closing','finsetup','consolidated'],'الإدارة'=>['history','settings','overview','admin','backups','owner']] as $section=>$pages)
+@foreach(['العمل اليومي'=>['dashboard','new','documents','catalog','workshops','currency_rates','matching','journal','performance','guide'],'التقارير'=>['inventory','accounts','cash','ledger','chart','valuation_usd','trial','dues'],'القوائم المالية'=>['income_statement','position','cashflows','valuation','assets','exchange','centers','annual','closing','finsetup','consolidated'],'الإدارة'=>['history','settings','overview','admin','backups','owner']] as $section=>$pages)
 @continue($section==='القوائم المالية' && (!($financial??true)||!empty($queueOnly)))
 @if($section!=='الإدارة'||$manage)<small>{{$section}}</small>@endif
 @foreach($pages as $p)
 @continue((!($financial??true)||!empty($queueOnly)) && in_array($p,['chart','ledger','trial','valuation_usd']))
 @continue($p==='journal'&&!$financial&&empty($flow->active))
+@continue($p==='currency_rates'&&(!isset($flow)||!\App\CenterSystem::exists($db)))
 @continue($p==='workshops'&&(!$user->owner&&$role!=='manager'||!isset($flow)))
 @continue(in_array($p,['performance','matching','valuation_usd'])&&empty($flow->active))
 @continue(!empty($flow->limited)&&(!$flow->whole()&&isset(\App\FinancePages::PAGES[$p])||in_array($p,['settings','history'])))
@@ -97,9 +99,21 @@ if(in_array($page,['trial','ledger'],true)){
 </aside>
 <div class="shell"><header>
 <button class="quiet menu" type="button" aria-label="القائمة" id="menu" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></svg></button>
-<label class="switch"><svg viewBox="0 0 24 24"><path d="{{$icons['branch']}}"/></svg><select id="branch" aria-label="تغيير الفرع">
-<option value="{{$allLink}}" @selected($allBranches)>الكل</option>
-@foreach($branches as $b)<option value="{{url('/b/'.$b->slug.'/dashboard')}}" @selected(!$allBranches && $b->slug===$slug)>{{$b->name}} · {{$b->currency}}</option>@endforeach
+<label class="switch" title="نطاق العمل الحالي"><svg viewBox="0 0 24 24"><path d="{{$icons['branch']}}"/></svg><select id="branch" aria-label="نطاق العمل الحالي">
+@php($category='')
+@foreach($range->options as $key=>[$sectionName,$caption,$targetBranch])
+@if($key==='all')
+<option value="{{$range->url($key,$page)}}" @selected($key===$range->key)>{{$caption}}</option>
+@else
+@if($category!==$sectionName)
+@if($category!=='')</optgroup>@endif
+<optgroup label="{{$sectionName}}">
+@php($category=$sectionName)
+@endif
+<option value="{{$range->url($key,$page)}}" @selected($key===$range->key)>{{$caption}}</option>
+@endif
+@endforeach
+@if($category!=='')</optgroup>@endif
 </select></label>
 <button hidden type="button" id="jump-open" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>انتقل إلى شاشة</span><kbd dir="ltr">Ctrl K</kbd></button><span class="grow"></span><a href="{{$base}}/guide" aria-label="دليل الاستخدام" title="دليل الاستخدام" style="display:grid;place-items:center;min-width:38px;min-height:44px"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="{{$icons['guide']}}"/></svg></a><div class="avatar" aria-hidden="true">{{mb_substr($user->login,0,1)}}</div><div class="identity"><strong>{{$user->login}}</strong><small>{{$user->owner?'مالك النظام':config('erp.roles')[$role]}}</small></div>
 <form action="{{url('/logout')}}" method="post">@csrf<button type="submit" class="quiet logout" aria-label="تسجيل الخروج"><svg viewBox="0 0 24 24"><path d="{{$icons['logout']}}"/></svg><span>خروج</span></button></form>
@@ -112,15 +126,15 @@ if(in_array($page,['trial','ledger'],true)){
 <main id="main" tabindex="-1">
 <div class="title"><div class="page-lead">
 <span class="page-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="{{$icons[$page]??$icons['documents']}}"/></svg></span>
-<div><p class="eyebrow">{{$activeSection}}<span> / </span>{{$branchList?'كل الفروع المتاحة':(in_array($page,['consolidated','overview'])?'المجموعة':$branch->name)}}</p><h1>{{$title}}</h1></div></div>
+<div><p class="eyebrow">{{$activeSection}}<span> / </span>{{$range->label}}</p><h1>{{$title}}</h1></div></div>
 <div class="actions">
 <time class="page-date" datetime="{{now()->toDateString()}}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16v15H4z M8 3v5 M16 3v5 M4 11h16"/></svg>{{now()->locale('ar')->translatedFormat('j F Y')}}</time>
 @if(!$branchList && $write && $page==='dashboard' && !empty($flow->active))<a class="btn primary-create" href="{{$base}}/new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{$icons['new']}}"/></svg>تسجيل حركة</a>@endif
-@if(in_array($page,['chart','ledger']))
+@if(!$custom&&in_array($page,['chart','ledger']))
 <a class="btn quiet" href="{{$base}}/trial?{{http_build_query($page==='ledger'?array_intersect_key($book->filters,array_flip(['from','to','currency','center'])):$params)}}">ميزان المراجعة</a>
 @endif
 @if(!in_array($page,['admin','settings','new','catalog','backups','owner']))<button type="button" class="quiet print" data-print aria-label="طباعة"><svg viewBox="0 0 24 24"><path d="{{$icons['print']}}"/></svg><span>طباعة</span></button>@endif
-@if($write && in_array($page,['documents','inventory','cash','accounts','dues','catalog']))
+@if(!$custom && $write && in_array($page,['documents','inventory','cash','accounts','dues','catalog']))
 @php($primaryType=match($page){'inventory'=>'stock','cash','dues'=>'receipt',default=>'sale'})
 <a class="btn" href="{{$base}}/new?type={{$primaryType}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{$icons['new']}}"/></svg>{{ $types[$primaryType] ?? 'فاتورة مبيعات' }}</a>
 @endif
@@ -138,17 +152,37 @@ if(in_array($page,['trial','ledger'],true)){
 @if($user->owner && in_array($page,['dashboard','backups','admin'],true) && ($vaultWarning=\App\BackupVault::warning()))
 <p class="error" role="alert">{{$vaultWarning}} <a href="{{$base}}/backups">مراجعة النسخ الاحتياطي</a></p>
 @endif
-@if($allBranches)
-<div class="report-meta" role="note">
-<strong>الكل · عدد الفروع المتاحة {{$branches->count()}}</strong>
-@if($page==='overview')<span>كل فرع وعملة في سطر مستقل.</span>@endif
-<span>اختر اسم الفرع لفتح لوحته.</span>
-<span>الفرع الحالي للعمليات <a href="{{$base}}/dashboard">{{$branch->name}}</a></span>
-</div>
-@elseif(isset($flow))
-@include('cc-banner')
+@if(session('rangeLost'))<p role="alert" class="error">تغيرت صلاحيات النطاق أو حالته. عُرضت المنشأة المصرّح بها.</p>@endif
+@if($branchList||$range->center!==null)
+<div class="report-meta" role="note"><strong>نطاق العمل · {{$range->label}}</strong>
+@if(!$custom&&($branchList||!in_array($page,['catalog','new','detail','journal','performance','matching','dues','currency_rates'])))
+<span>هذه الشاشة لا تدعم تجميع المراكز. تظل بياناتها وإعداداتها في نطاقها الأصلي · {{$branch->name}}. اختر منشأة للعمليات المالية.</span>
 @endif
+<a href="{{$range->url('b:'.$slug,$page)}}">العودة إلى نطاق المنشأة</a></div>
+@endif
+@if(!isset($combined))
+@include('cc-banner')
+@if(in_array($page,['workshops','new','dashboard'])&&($user->owner||$write))
+@php($gaps=$range->issues())
+@if($gaps)
+<details class="panel" @if(!$flow->active||$page==='workshops') open @endif><summary>مراجعة التجهيز · {{count($gaps)}}</summary>
+<ul>@foreach($gaps as $gap)<li>{{$gap}}</li>@endforeach</ul>
+@if($user->owner)<a href="{{$base}}/workshops">بطاقات المراكز والتوجيه</a>@endif
+</details>
+@endif
+@endif
+@endif
+@if(isset($combined))
+@if($page==='journal'&&$range->center!==null)@include('cc-journal')<h2>القيود المرحّلة</h2>@endif
+@include('scope-book')
+@elseif(isset($notice))
+<section class="panel"><p role="status">{{$notice}}</p><a href="{{$base}}/documents">المستندات</a></section>
+@else
 @if(empty($queueOnly) && $page!=='dashboard')@include('shortcuts')@endif
+@if($branchList&&in_array($page,['new','journal','catalog','closing','finsetup','detail']))
+<p class="hint">اختر منشأة أو بطاقة تشغيل لمتابعة الإدخال. التجميع للعرض فقط.</p>
+<fieldset disabled style="border:0;margin:0;padding:0;min-width:0">
+@endif
 @if(isset($flow)&&isset(\App\CenterSystem::PAGES[$page]))
 @include('cc-work')
 @elseif(!empty($flow->active)&&$page==='new')
@@ -171,16 +205,6 @@ if(in_array($page,['trial','ledger'],true)){
 @include('backups')
 @elseif($page==='owner')
 @include('owner')
-@elseif($branchList)
-<section class="panel" aria-label="الفروع المتاحة">
-@foreach($branches as $availableBranch)
-<a class="row" href="{{url('/b/'.$availableBranch->slug.'/dashboard')}}">
-<svg aria-hidden="true" viewBox="0 0 24 24"><path d="{{$icons['branch']}}"/></svg>
-<strong>{{$availableBranch->name}}</strong><span class="grow"></span><bdi>{{$availableBranch->currency}}</bdi>
-<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
-</a>
-@endforeach
-</section>
 @elseif($page==='dashboard')
 @include('dashboard')
 @elseif($page==='new')
@@ -228,7 +252,9 @@ if(in_array($page,['trial','ledger'],true)){
 @empty<tr><td class="empty" colspan="{{count($headers)}}">لا توجد حركات مطابقة. راجع الفترة أو الفلاتر.</td></tr>@endforelse
 </tbody></table></div></section>
 @endif
-<footer class="site-end"><span>سارة تك <bdi>ERP</bdi> · {{$branchList?'كل الفروع المتاحة':(in_array($page,['consolidated','overview'])?'المجموعة':$branch->name)}}</span><a href="{{$base}}/guide">دليل الاستخدام</a><a href="#main">أعلى الصفحة ↑</a></footer>
+@if($branchList&&in_array($page,['new','journal','catalog','closing','finsetup','detail']))</fieldset>@endif
+@endif
+<footer class="site-end"><span>سارة تك <bdi>ERP</bdi> · {{$range->label}}</span><a href="{{$base}}/guide">دليل الاستخدام</a><a href="#main">أعلى الصفحة ↑</a></footer>
 </main>
 <nav class="dock" aria-label="التنقل السريع">
 @foreach(['dashboard'=>'الرئيسية','documents'=>'المستندات','new'=>'تسجيل','inventory'=>'المخزون','accounts'=>'الأرصدة'] as $key=>$label)

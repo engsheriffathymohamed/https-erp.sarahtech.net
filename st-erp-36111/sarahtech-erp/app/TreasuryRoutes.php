@@ -19,7 +19,7 @@ final class TreasuryRoutes
     }
     public static function compatible(string $slug,string $id,array $v):void
     {
-        foreach(self::list($slug) as $r)if($id===$r->center)
+        foreach(self::list($slug) as $r)if($id===$r->center&&!(strlen($r->gl)===6&&(new Chart)->nodes[$r->gl]['group']))
             FinData::require(in_array($r->gl,$v['accounts'],true)&&in_array($r->unit,$v['units'],true),'أعد توجيه العهدة أو ألغ ربطها قبل إزالة العملة أو الحساب.');
     }
     public static function save(Request $request,CenterSystem $flow)
@@ -35,9 +35,13 @@ final class TreasuryRoutes
         $gl=$v['gl'];
         $chart=new Chart;
         if($gl!=='remove'){
+            $past=FxLines::history($flow->db)[$e->id]??[];
+            foreach(self::list($slug) as $route)if($route->entity==$e->id)$past[$route->unit]=true;
+            FinData::require(!array_diff(array_keys($past),[$v['unit']]),'العهدة مرتبطة بعملة أخرى. أنشئ عهدة مستقلة لكل عملة مع إبقاء التاريخ.');
+
             $node=$chart->nodes[$gl]??null;
             FinData::require($card['active']&&in_array($v['unit'],$card['units'],true)&&in_array($gl,$card['accounts'],true)
-                &&strlen($gl)>6&&$node&&$node['active']&&!$node['group']&&!$node['archive']&&Chart::fund($gl)===$e->kind,'راجع العملة والحسابات التفصيلية المسموحة في بطاقة المركز ونوع العهدة.');
+                &&strlen($gl)>=6&&$node&&$node['active']&&!$node['group']&&!$node['archive']&&Chart::fund($gl)===$e->kind,'راجع العملة والحسابات التفصيلية المسموحة في بطاقة المركز ونوع العهدة.');
         }
         FinData::require(hash_equals(hash('sha256',CenterSystem::json([self::list($slug),$chart->revision])),$v['stamp']),'تغيّر التوجيه. حدّث الصفحة.');
         if(!self::exists())Organization::snapshot();

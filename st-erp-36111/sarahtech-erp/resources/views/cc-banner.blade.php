@@ -20,12 +20,12 @@
 @media print{.cc .no-paper,.cc.no-paper{display:none!important}.cc td,.cc th{font-size:9pt;min-width:0}.cc .scroll{overflow:visible}.cc table{min-width:0;width:100%}}
 </style>
 @if(!$flow->active && $page!=='workshops')
-<section class="cc no-paper"><div class="hint"><strong>تسجيل الحركات متوقف حتى تجهيز المراكز.</strong> المستندات السابقة متاحة. @if($user->owner)<a href="{{$base}}/workshops">تجهيز المنشأة ←</a>@else تواصل مع المالك لتحديد الصلاحيات. @endif</div></section>
+<section class="cc no-paper"><div class="hint"><strong>تسجيل الحركات متوقف حتى تجهيز المراكز. راجع حالة البطاقة وتفعيل المراجعة.</strong> المستندات السابقة متاحة. @if($user->owner)<a href="{{$base}}/workshops">تجهيز المنشأة ←</a>@else تواصل مع المالك لتحديد الصلاحيات. @endif</div></section>
 @elseif($flow->active && in_array($page,['dashboard','centers','chart','ledger','trial','position','income_statement','annual','cashflows','documents','accounts','cash','assets','exchange','valuation','journal','dues']))
 <div class="cc no-paper"><p class="hint">تظهر في الدفاتر الحركات المُرحّلة فقط. @if($flow->limited)العرض التشغيلي يقتصر على المراكز المخوّلة والحركات المرتبطة بها. @endif <a href="{{$base}}/journal">متابعة المراجعة</a> @if($financial&&empty($queueOnly)) · <a href="{{$base}}/valuation_usd?{{http_build_query(request()->only('from','to','gl'))}}">التقييم حسب المركز بالدولار</a>@endif
 @if($user->owner) · <a href="{{$base}}/workshops">بطاقات المراكز</a>@endif</p></div>
 @endif
-@if($page==='detail'&&$flow->active)
+@if($page==='detail'&&isset($doc)&&$flow->active)
 @php($info=$db->table('cc_queue')->where('doc',$doc->id)->first())
 @if($info)<div class="cc"><p class="hint">{{$flow->allowed[$info->center]['name']??$info->center}} · {{$info->ref}} · تاريخ العملية {{$info->day}} · تسجيل {{$info->actor}} في {{$info->created}} · اعتماد {{$info->review_name}} في {{$info->approved}} UTC</p></div>@endif
 @endif

@@ -8,12 +8,12 @@ $freeCards=array_diff_key($flow->cards,$org->linked[$flow->slug]??[]);
 <details id="org-tree" class="panel" @if(request()->hasAny(['under','orgEdit'])||session('ok')||$errors->any()) open @endif>
 <summary>شجرة مراكز التكلفة · {{count($org->nodes)}} عقدة · {{count($freeCards)}} بطاقة غير مرتبطة هنا</summary>
 <p>تجمع الإدارة العليا نتائج الورش المرتبطة فقط. سجّل المصروفات الإدارية على بطاقة مستقلة تحتها. يظل لكل ورشة دليلها التشغيلي وصلاحياتها داخل المنشأة.</p>
-<div class="scroll"><table><thead><tr><th>الرمز</th><th>المركز</th><th>المستوى</th><th>النطاق</th><th>الإجراءات</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>الرمز</th><th>المركز</th><th>المجموعة الأم</th><th>المستوى</th><th>النطاق</th><th>الإجراءات</th></tr></thead><tbody>
 @foreach($org->nodes as $no=>$node)
 <tr><td><bdi>{{$no}}</bdi></td><td><div style="padding-inline-start:{{($node->level-1)*14}}px">
 @if(!$node->branch)<strong>{{$node->name}}</strong>@else {{$node->name}} @endif
 @if(!$node->active) · موقوف @endif</div></td>
-<td>{{$node->level}}</td><td>@if($node->branch)<bdi>{{$node->branch}} · {{\App\CenterSystem::name($node->center)}}</bdi>
+<td>@if($node->parent)<bdi>{{$node->parent}}</bdi> · {{$org->nodes[$node->parent]->name}}@else جذر الشجرة @endif</td><td>{{$node->level}}</td><td>@if($node->branch)<bdi>{{$node->branch}} · {{\App\CenterSystem::name($node->center)}}</bdi>
 @else {{array_sum(array_map('count',$org->members[$no]??[]))}} بطاقة @endif</td>
 <td><div class="cc-row">
 @if($node->parent)<a href="?orgEdit={{$no}}#org-form">تعديل</a>@endif

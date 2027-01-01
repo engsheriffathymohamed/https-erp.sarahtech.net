@@ -36,7 +36,12 @@ $trade=isset($paperTitles[$doc->type]);
 </section>
 @endif
 @if($stock->count())<section class="panel"><h2>أثر المستند على المخزون</h2>@foreach($stock as $x)<div class="row">{{$entities[$x->store]->name}} · {{$entities[$x->item]->name}}<bdi>{{$x->qty}}</bdi></div>@endforeach</section>@endif
-@if($entries->count())<section class="panel"><h2>القيود المالية · {{$doc->currency}}</h2>@foreach($entries as $x)<div class="row">{{$chart->label($x->account,$entities->get($x->entity)->kind??null)}} {{$entities->get($x->entity)->name??''}}<b>{{$x->amount>0?'مدين':'دائن'}} {{$money(abs($x->amount))}}</b></div>@endforeach</section>@endif
+@php($valuesFx=\App\FxLines::forDoc($db,$doc->id))
+@if($entries->count())<section class="panel"><h2>القيود المالية · {{$doc->currency}}</h2>@foreach($entries as $x)<div class="row">{{$chart->label($x->account,$entities->get($x->entity)->kind??null)}} {{$entities->get($x->entity)->name??''}}<b>{{$x->amount>0?'مدين':'دائن'}} {{$money(abs($x->amount))}}</b>
+@if(isset($valuesFx[$x->id]))
+@php($nativeFx=$valuesFx[$x->id])
+<small><bdi>{{$money(abs($nativeFx->native))}} {{$nativeFx->unit}}</bdi> · معامل {{$nativeFx->rate}} · <bdi>{{$money(abs($nativeFx->usd))}} USD</bdi></small>
+@endif</div>@endforeach</section>@endif
 @if($entries->count())
 @php($shares=\App\LocalBooks::split($db,$doc->id))
 @php($localCenters=\App\LocalBooks::centers($db))

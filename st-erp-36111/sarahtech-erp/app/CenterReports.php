@@ -14,7 +14,7 @@ trait CenterReports
             abort_unless($snapshot&&hash('sha256',$snapshot->body)===$snapshot->digest,404);
             return self::decode($snapshot->body);
         }
-        $from=$f['from']??date('Y-01-01');$to=$f['to']??date('Y-m-d');
+        $to=$f['to']??date('Y-m-d');$from=$f['from']??(substr($to,0,4).'-01-01');
         self::check($from<=$to,'راجع فترة المقارنة.');
         $org=$f['org']??null;
         $all=!empty($f['all'])||$org!==null;
@@ -44,8 +44,8 @@ trait CenterReports
                 if(!$cards)continue;
             }
             $queue=$db->table('cc_queue')->whereNotNull('doc')->where('status','posted')->get()->keyBy('doc');
-            $entries=$db->table('entries as e')->join('documents as d','d.id','=','e.doc')->leftJoin('entities as n','n.id','=','e.entity')->where('d.date','<=',$to)
-            ->orderBy('d.date')->orderBy('e.id')->get(['e.*','d.date','d.currency','n.kind','n.name']);
+            $entries=$db->query()->fromSub(FxLines::native($db),'e')->join('documents as d','d.id','=','e.doc')->leftJoin('entities as n','n.id','=','e.entity')->where('d.date','<=',$to)
+            ->orderBy('d.date')->orderBy('e.id')->get(['e.*','d.date','e.iso as currency','n.kind','n.name']);
             foreach($entries as $e){
                 $ticket=$queue[$e->doc]??null;
                 if(!$ticket){$unresolved[$b->slug.'/'.$e->doc]=1;continue;}
@@ -91,7 +91,7 @@ trait CenterReports
         abort_unless($this->user->owner&&!$r->filled('record'),403);
         $v=$r->validate(['digest'=>'required|string|size:64','reason'=>'required|string|max:200']);
         $result=$this->statement($r);
-        self::check(!$result['blocks']&&$result['ratesUsed']&&hash_equals($v['digest'],hash('sha256',self::json($result))),'راجع اكتمال المعاملات وأعد استخراج التقرير.');
+        self::check(!$result['blocks']&&$result['debit']===$result['credit']&&$result['ratesUsed']&&hash_equals($v['digest'],hash('sha256',self::json($result))),'راجع اكتمال المعاملات وأعد استخراج التقرير.');
         $body=self::json($result+['reason'=>$v['reason']]);
         $id=$this->db->table('cc_reports')->insertGetId(['actor'=>$this->user->login,'body'=>$body,'digest'=>hash('sha256',$body)]);
         return redirect("$this->base/valuation_usd?record=$id")->with('ok','حُفظ إصدار مستقل بالمعاملات المستخدمة.');
@@ -122,9 +122,11 @@ trait CenterReports
     private ?array $docRates=null;
     public function inDollars($doc,$amount,$unit){
         if($unit==='USD'||!$amount)return (int)$amount;
+        if(!self::exists($this->db))return null;
         $this->docRates??=$this->db->table('cc_queue')->whereNotNull('doc')->pluck('rates','doc')->all();
         if(!isset($this->docRates[$doc]))return null;
-        return self::convert((int)$amount,self::decode($this->docRates[$doc]),$unit);
+        $rates=self::decode($this->docRates[$doc]);
+        return isset($rates[$unit])?self::convert((int)$amount,$rates,$unit):null;
     }
     public function netUSD($params){
         $unit=$params['currency'];$to=$params['to'];$cc=$params['center']??'';
@@ -146,9 +148,9 @@ trait CenterReports
         if(!in_array($page,['cash','journal','documents','dues','accounts']))return;
         $totals=[];$names=[];
         if($page==='accounts'){
-            $movements=$this->db->table('entries as e')->join('documents as d','d.id','=','e.doc')->join('entities as n','n.id','=','e.entity')
+            $movements=$this->db->query()->fromSub(FxLines::native($this->db),'e')->join('documents as d','d.id','=','e.doc')->join('entities as n','n.id','=','e.entity')
              ->where(fn($q)=>$q->whereIn('e.account',['party','cash','cc:110401','cc:110406'])->orWhere('e.account','like','cash:%'))->where('d.date','<=',$f['to']??'9999-12-31')
-             ->get(['e.amount','e.doc','n.name','n.kind','d.currency']);
+             ->get(['e.amount','e.doc','n.name','n.kind','e.iso as currency']);
             foreach($movements as $line){
                 $key=self::json([$line->name,config('erp.kinds')[$line->kind],$line->currency]);
                 $v=$this->inDollars($line->doc,$line->amount,$line->currency);

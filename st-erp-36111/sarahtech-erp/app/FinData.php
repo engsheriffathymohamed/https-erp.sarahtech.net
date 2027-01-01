@@ -66,7 +66,7 @@ final class FinData
             self::require($payload['unit']>0,'أدخل تكلفة وحدة موجبة.');
         }elseif($kind==='class'){
             $doc=$db->table('documents')->find($v['doc']??0);
-            self::require($doc && in_array($doc->type,['expense','income','payment','receipt','deposit','sale','rep','purchase','send','receive'],true) &&
+            self::require($doc && in_array($doc->type,['expense','income','payment','receipt','deposit','sale','rep','purchase','send','receive','manual'],true) &&
                 isset(self::FLOWS[$v['category']??'']) && ($doc->type==='deposit'||$v['category']!=='initial') &&
                 $db->table('entries')->where('doc',$doc->id)->where(fn($q)=>$q->where('account','cash')->orWhere('account','like','cash:%'))->sum('amount')!=0,'راجع نوع التدفق ورقم المستند النقدي.');
             $ref=(string)$doc->id;$date=$doc->date;$payload['category']=$v['category'];

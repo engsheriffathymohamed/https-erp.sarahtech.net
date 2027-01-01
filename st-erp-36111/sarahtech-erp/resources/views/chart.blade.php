@@ -201,7 +201,7 @@ $protected=$node['locked']||!empty($chart->children[$key]);
 @if(!$node['group'])<span class="{{$node['usage']==='دون ربط تلقائي'?'':'chip'}}">{{$node['usage']}}</span>@endif
 </div>
 </div>
-<div class="amt"><bdi>{{$money(abs($value))}}</bdi> <small>{{$value>0?'مدين':($value<0?'دائن':'—')}}</small></div>
+<div class="amt"><bdi>{{$money(abs($value))}}</bdi> <small>{{$value>0?'مدين':($value<0?'دائن':'—')}}</small><br><small><bdi>{{array_key_exists($key,$usdBalances)&&$usdBalances[$key]===null?'—':$money($usdBalances[$key]??0)}} USD</bdi></small></div>
 <div class="links"><a href="{{$base}}/ledger?{{http_build_query($params+['gl'=>$key])}}" aria-label="دفتر الأستاذ · {{$node['name']}}">الأستاذ</a><a href="{{$link}}">القيود</a>
 @if($user->owner && !$node['archive'])
 <a class="edit" href="{{$treeUrl}}&edit={{$key}}#account-editor" aria-label="تعديل {{$node['name']}}">تعديل</a>

@@ -162,7 +162,7 @@ TREE;
                 if($this->code($line->account,$line->kind)===$code)$used=true;
             }
         }
-        self::ensure(!TreasuryRoutes::linked($code),'غيّر توجيه العهدة قبل تحويل الحساب.');
+        self::ensure(in_array($code,['110101','110102'],true)||!TreasuryRoutes::linked($code),'غيّر توجيه العهدة قبل تحويل الحساب.');
         return $used?$code.($this->width($code)===1?'9':'99'):null;
     }
 
@@ -386,6 +386,8 @@ ACCOUNTS;
         if(DB::table('sqlite_master')->where(['type'=>'table','name'=>'erp_reclass'])->exists()){
             $this->history=DB::table('erp_reclass')->pluck('leaf','origin')->all();
         }
+        // New, empty V4 installations start with a cash group. Explicit recorded overrides always win.
+        $rows['110101']['group']=true;
         foreach(['110101','110102'] as $root)if(isset($stored[$root]))$rows[$root]['group']=(bool)$stored[$root]->is_group;
         ksort($rows,SORT_STRING);
         foreach($rows as $r){

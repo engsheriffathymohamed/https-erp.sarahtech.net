@@ -9,7 +9,7 @@ $forms=$group?['elim']:($setup?['rate','stock','class']:['asset']);
 </section>
 @endif
 @foreach($forms as $form)
-@continue($form==='rate' && $unit==='USD')
+@continue($form==='rate' && ($unit==='USD'||(!empty($flow->active)&&!$user->owner)))
 <section class="panel private">
 <h2>{{\App\FinData::KINDS[$form]}} · {{$unit}}</h2>
 @if($form==='rate')

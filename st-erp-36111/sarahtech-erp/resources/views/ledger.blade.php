@@ -56,6 +56,7 @@ $pages=$book->pages();
 }
 </style>
 <div class="gl">
+<style>.scroll.usd-only tr > :nth-child(n+4):nth-child(-n+6),.scroll.usd-only td[data-label="USD"] small{display:none}</style>
 <form class="panel gl-filter" method="get" action="{{$base}}/ledger">
 <div class="gl-inputs">
 <label>الحساب أو المجموعة<select name="gl" id="gl-code">
@@ -87,7 +88,9 @@ $pages=$book->pages();
 </form>
 <section class="panel">
 <div class="gl-head">
-<div><h2>{{$book->heading}} @if($f['entity']) · {{$book->choices[$f['entity']]}} @endif</h2>
+<div>
+@if(!empty($flow->active))<small>تظهر القيود متعددة العملات في دفتر USD. راجع «حركة الخزائن» لمطابقة أرصدة العهد بعملاتها الأصلية.</small>@endif
+<h2>{{$book->heading}} @if($f['entity']) · {{$book->choices[$f['entity']]}} @endif</h2>
 <p>{{$branch->name}} · {{$book->centerTitle}} · <bdi>{{$f['from']?:'من بداية التسجيل'}}</bdi> حتى <bdi>{{$f['to']}}</bdi></p></div>
 <div class="gl-tags"><span class="gl-tag">{{$f['currency']}}</span><span class="gl-tag">{{count($book->accounts)}} حساب</span><span class="gl-tag">{{$book->movements}} حركة</span></div>
 </div>
@@ -110,16 +113,20 @@ $pages=$book->pages();
 @if($a['code']!==$code)<a class="btn quiet" href="{{$ledgerUrl(['gl'=>$a['code'],'entity'=>null])}}">عرض الحساب</a>@endif
 <a href="{{$base}}/journal?{{http_build_query(['gl'=>$a['code']]+$f)}}">اليومية{{$f['center']?' · كامل المنشأة':''}}</a>
 </div></div>
+@php($showUsd=fn($value)=>$value===null?'غير مكتمل':$money($value).' USD')
 <div class="gl-summary">
-<div><small>الرصيد السابق</small><strong><bdi>{{$balanceText($a['opening'])}}</bdi></strong></div>
-<div><small>مدين الفترة</small><strong><bdi>{{$money($a['dr'])}}</bdi></strong></div>
-<div><small>دائن الفترة</small><strong><bdi>{{$money($a['cr'])}}</bdi></strong></div>
-<div><small>الرصيد الختامي</small><strong><bdi>{{$balanceText($a['closing'])}}</bdi></strong></div>
+<div><small>الرصيد السابق</small><strong><bdi>{{$balanceText($a['opening'])}}</bdi></strong><small dir="ltr">{{$showUsd($a['openUsd'])}}</small></div>
+<div><small>مدين الفترة</small><strong><bdi>{{$money($a['dr'])}}</bdi></strong><small dir="ltr">{{$showUsd($a['drUsd'])}}</small></div>
+<div><small>دائن الفترة</small><strong><bdi>{{$money($a['cr'])}}</bdi></strong><small dir="ltr">{{$showUsd($a['crUsd'])}}</small></div>
+<div><small>الرصيد الختامي</small><strong><bdi>{{$balanceText($a['closing'])}}</bdi></strong><small dir="ltr">{{$showUsd($a['closeUsd'])}}</small></div>
 </div>
 @if($a['skip'])<p>الرصيد المنقول من الصفحة السابقة <bdi>{{$balanceText($a['start'])}}</bdi></p>@endif
 @if($a['lines'])
+@if(!empty($flow->active))
+<label><input type="checkbox" onchange="this.parentNode.nextElementSibling.classList.toggle('usd-only',this.checked)"> إخفاء المدين والدائن والرصيد المحلي في جدول الحركات</label>
+@endif
 <div class="scroll"><table>
-<thead><tr><th>التاريخ</th><th>المستند</th><th>البيان</th><th>مدين</th><th>دائن</th><th>الرصيد بعد الحركة</th>@if(!empty($flow->active))<th>الحركة USD</th>@endif</tr></thead>
+<thead><tr><th>التاريخ</th><th>المستند</th><th>البيان</th><th>مدين</th><th>دائن</th><th>الرصيد بعد الحركة</th>@if(!empty($flow->active))<th>الحركة USD</th><th>الرصيد المتراكم USD</th>@endif</tr></thead>
 <tbody>
 @foreach($a['lines'] as $l)
 <tr data-entry="{{$l->id}}">
@@ -132,8 +139,12 @@ $pages=$book->pages();
 <td class="gl-cr"><bdi>{{$l->credit?$money($l->credit):'—'}}</bdi></td>
 <td><strong><bdi>{{$balanceText($l->running)}}</bdi></strong></td>
 @if(!empty($flow->active))
-@php($vUsd=$flow->inDollars($l->doc,$l->amount,$book->filters['currency']))
-<td data-label="USD"><bdi>{{$vUsd===null?'—':$money($vUsd)}}</bdi></td>
+@php($fxEntry=isset($l->unit)?$l:null)
+<td data-label="USD">
+@if($fxEntry&&$fxEntry->unit!==$book->filters['currency'])<small><bdi>{{$money($fxEntry->native)}} {{$fxEntry->unit}}</bdi></small>@endif
+@php($vUsd=$l->movementUsd)
+<bdi>{{$vUsd===null?'—':$money($vUsd)}}</bdi></td>
+<td data-label="الرصيد USD"><bdi>{{$l->runningUsd===null?'غير مكتمل':$money($l->runningUsd)}}</bdi></td>
 @endif
 </tr>
 @endforeach

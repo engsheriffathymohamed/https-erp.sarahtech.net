@@ -115,6 +115,7 @@ $hasOpening=$p['from']!=='';
 <section class="panel report">
 <div class="barline">
 <div class="barline">
+@if(!empty($flow->active))<small>للقيد متعدد العملات اختر USD. لمقارنة كل العملات معًا افتح «تقارير المراكز بالدولار».</small>@endif
 <h2>{{$trial->branchName}} · <bdi>{{$p['currency']}}</bdi></h2>
 @if($empty)<span class="flag idle">لا توجد أرصدة أو حركات</span>
 @elseif($trial->balanced)<span class="flag">متوازن</span>
@@ -138,7 +139,15 @@ $hasOpening=$p['from']!=='';
 <div class="no-moves">لا يوجد رصيد سابق أو حركة في الفترة والعملة المحددتين. <a href="{{$base}}/trial?{{http_build_query(['scope'=>'all']+$p)}}">عرض الحسابات الصفرية</a></div>
 @else
 @if($roots)<p class="caption">تجمع كل مجموعة أرصدة حساباتها المدينة والدائنة كلًّا على حدة، دون مقاصة بين الحسابات.</p>@endif
-<div class="tb-scroll" role="region" tabindex="0" aria-label="أرصدة وحركات الحسابات">
+@if(!empty($flow->active))
+<label><input type="checkbox" onchange="document.getElementById('trial-currency').classList.toggle('usd-only',this.checked)"> عرض صافي الختامي بالدولار فقط</label>
+<style>
+#trial-currency.usd-only thead tr:first-child th[colspan],
+#trial-currency.usd-only thead tr:nth-child(2),
+#trial-currency.usd-only td:not([data-stage="USD"]){display:none}
+</style>
+@endif
+<div id="trial-currency" class="tb-scroll" role="region" tabindex="0" aria-label="أرصدة وحركات الحسابات">
 <table aria-label="ميزان المراجعة">
 @php($ccNet=!empty($flow->active)?$flow->netUSD($trial->period):[])
 <thead><tr><th rowspan="2" scope="col">{{$roots?'المجموعة':'الحساب'}}</th>

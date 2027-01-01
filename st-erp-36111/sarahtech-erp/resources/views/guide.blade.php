@@ -78,18 +78,18 @@ $manualCount=array_sum(array_map(fn($s)=>count($s[2]),$manualSections));
 <div class="guide-box manual" id="guide-start">
 <section class="manual-top" aria-labelledby="manual-title">
 <h2 id="manual-title">دليل التشغيل اليومي والتقارير</h2>
-<p>شجرة المراكز وتوجيه العهد · الإصدار الرابع التجريبي · {{count($manualSections)}} فصلًا · {{$manualCount}} موضوعًا<br>اتبع الخطوات بحسب دورك. تظهر لك روابط الشاشات المتاحة في فرعك فقط.</p>
+<p>نطاق العمل والعملات والعهد · الإصدار الرابع · {{count($manualSections)}} فصلًا · {{$manualCount}} موضوعًا<br>اتبع الخطوات بحسب دورك. تظهر لك روابط الشاشات المتاحة في فرعك فقط.</p>
 <div class="manual-links">
-<a href="{{url('/')}}?guide=operations-v1&amp;download=1" download="SarahTech-Operations-AR.pdf">تنزيل دليل الاستخدام PDF</a>
-<a href="{{url('/')}}?guide=operations-v1" target="_blank" rel="noopener">فتح الدليل</a>
-<a href="#help-centers" id="read-centers">التصوّر المقترح · الإصدار الثالث</a>
+<a href="{{url('/')}}?guide=operations-v1&amp;edition=4-scope&amp;download=1" download="SarahTech-Operations-AR.pdf">تنزيل دليل الاستخدام PDF</a>
+<a href="{{url('/')}}?guide=operations-v1&amp;edition=4-scope" target="_blank" rel="noopener">فتح الدليل</a>
+<a href="#help-centers" id="read-centers">دليل المراكز والعملات</a>
 </div>
 </section>
 <div class="manual-tools guide-search" hidden>
 <label>البحث في الدليل<input id="guide-query" type="search" placeholder="مثل سند قبض، إقفال، استعادة" autocomplete="off"></label>
 <label>الفصل<select id="guide-section"><option value="">جميع الفصول</option>
 @foreach($manualSections as $ix=>$unitGuide)<option value="s{{$ix}}">{{$unitGuide[0]}}</option>@endforeach
-<option value="proposal">التصوّر المقترح فقط</option></select></label>
+<option value="proposal">دليل المراكز فقط</option></select></label>
 </div>
 <div class="manual-status" hidden>
 <span role="status" aria-live="polite" id="guide-result"></span>
@@ -121,15 +121,19 @@ foreach(explode(' ',$routes) as $urlPart){
 </section>
 @endforeach
 <section class="manual-plan" data-section="proposal" id="proposal-area" aria-labelledby="centers-head">
-<h2 id="centers-head">تصوّر مقترح للمراجعة · الإصدار الثالث</h2>
-<p>هذه وثيقة تصميم مستقلة عن خطوات التشغيل. تتناول أربع عملات للمركز، والجنيه المصري للإدارة العليا، والدولار للتقييم، وتاريخ التسجيل الآلي ومراجعة القيد قبل الترحيل. للتشغيل الفعلي راجع الفصلين الأول والثامن. يمنع النظام تسجيل الحركات قبل تجهيز المركز، ويشترط مراجعًا مستقلًا.</p>
+<h2 id="centers-head">شجرة الحسابات ومراكز التكلفة · الإصدار الرابع</h2>
+<p>ابدأ بالهيكل الإداري، ثم جهّز البطاقة والحساب والعهدة. الأمثلة للتدريب فقط. يتضمن الملف خطوات التشغيل الحالية ثم التصوّر السابق موضحًا بصفته وثيقة تاريخية.</p>
 <div class="manual-links">
-<a href="{{url('/')}}?guide=cost-centers-v3" target="_blank" rel="noopener">فتح التصوّر PDF</a>
-<a href="{{url('/')}}?guide=cost-centers-v3&amp;download=1" download="SarahTech-Cost-Centers-v3-AR.pdf">تنزيل التصوّر · ٩ صفحات</a>
+<a href="{{url('/')}}?guide=cost-centers-v3&amp;edition=4-scope" target="_blank" rel="noopener">فتح دليل المراكز PDF</a>
+<a href="{{url('/')}}?guide=cost-centers-v3&amp;edition=4-scope&amp;download=1" download="SarahTech-Centers-V4-AR.pdf">تنزيل دليل المراكز</a>
 </div>
 <details id="help-centers">
-<summary>قراءة شجرة الحسابات ومراكز التكلفة · مقترح</summary>
-@include('centers-proposal-v3')
+<summary>من إعداد الورشة إلى مراجعة أرصدتها</summary>
+@foreach([0,6,7] as $chapter)
+@foreach($manualSections[$chapter][2] as $topic)
+<h3>{{$topic[1]}}</h3><ol>@foreach($topic[3] as $step)<li>{{$step}}</li>@endforeach</ol>
+@endforeach
+@endforeach
 </details>
 <a class="manual-return" href="#guide-start">العودة إلى البحث ↑</a>
 </section>
@@ -165,7 +169,7 @@ function filter(){
   group.hidden=!matches;
   if(isPlan)plan=!!matches;else count+=matches;
  }
- result.textContent=(!count&&!plan)?'لا توجد نتائج. جرّب كلمة أقصر أو اختر جميع الفصول.':count?'موضوعات التشغيل المطابقة · '+count+(plan&&terms.length?' · ونتيجة في التصوّر':''):'التصوّر المقترح فقط';
+ result.textContent=(!count&&!plan)?'لا توجد نتائج. جرّب كلمة أقصر أو اختر جميع الفصول.':count?'موضوعات التشغيل المطابقة · '+count+(plan&&terms.length?' · ونتيجة في التصوّر':''):'دليل المراكز فقط';
  label();
 }
 q.addEventListener('input',filter);select.addEventListener('change',filter);

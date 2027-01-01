@@ -79,13 +79,20 @@ final class GeneralLedger
                 $opening+=(int)$source->brought; $dr+=(int)$source->dr;
                 $cr+=(int)$source->cr; $count+=(int)$source->num;
             }
-            if(!$count && !$opening && $gl!==$code) continue;
+            if(!$sources && $gl!==$code) continue;
             $closing=$opening+$dr-$cr;
             $this->accounts[$code]=compact('code','node','opening','dr','cr','count','closing','sources');
             $this->debits+=$dr;
             $this->credits+=$cr;
             $this->movements+=$count;
             $this->slots+=max(1,$count);
+        }
+        $this->dollarBalances();
+        foreach($this->accounts as $key=>$a){
+            if(!$a['count']&&!$a['opening']&&$a['openUsd']===0&&$gl!==$a['code']){
+                unset($this->accounts[$key]);
+                --$this->slots;
+            }
         }
     }
 
@@ -95,6 +102,35 @@ final class GeneralLedger
     public function nodes():array {return $this->chart->nodes;}
     public static function side(int $net):string {return $net===0?'متزن':($net>0?'مدين':'دائن');}
     public function pages():int {return max(1,(int)ceil($this->slots/self::PAGE_SIZE));}
+    private array $usdBalances=[];
+    private array $usdAmounts=[];
+
+    // Preserve the same order, account, center allocation and cutoff as the local ledger.
+    private function dollarBalances():void {
+        $unit=$this->filters['currency'];
+        $from=$this->filters['from'];
+        $history=CenterSystem::exists($this->db)?$this->db->table('cc_queue')->whereNotNull('doc')->pluck('rates','doc')->all():[];
+        foreach($this->accounts as &$a)$a+=['openUsd'=>0,'drUsd'=>0,'crUsd'=>0,'closeUsd'=>0];
+        unset($a);
+        $q=$this->query()->select(['e.id','e.doc','e.account','e.amount','n.kind','d.date']);
+        if(FxLines::exists($this->db))$q->leftJoin('cc_entry_fx as f','f.entry_id','=','e.id')->addSelect('f.usd');
+        foreach($q->orderBy('d.date')->orderBy('d.id')->orderBy('e.id')->cursor() as $row){
+            $code=$this->chart->code($row->account,$row->kind);
+            if(!isset($this->accounts[$code]))continue;
+            $a=&$this->accounts[$code];
+            $rates=isset($history[$row->doc])?CenterSystem::decode($history[$row->doc]):[];
+            $usd=$unit==='USD'?(int)$row->amount:($this->filters['center']===''?($row->usd??null):null);
+            if($usd===null&&isset($rates[$unit]))$usd=CenterSystem::convert((int)$row->amount,$rates,$unit);
+            $a['closeUsd']=($usd===null||$a['closeUsd']===null)?null:$a['closeUsd']+$usd;
+            if($row->date<$from){$a['openUsd']=$a['closeUsd'];continue;}
+            $key=$row->amount>0?'drUsd':'crUsd';
+            $a[$key]=($usd===null||$a[$key]===null)?null:$a[$key]+abs($usd);
+            $this->usdAmounts[$row->id]=$usd;
+            $this->usdBalances[$row->id]=$a['closeUsd'];
+        }
+        unset($a);
+    }
+
     private function query(){
         $q=LocalBooks::entries($this->db,$this->filters['center'])
             ->join('documents as d','d.id','=','e.doc')
@@ -120,10 +156,16 @@ final class GeneralLedger
             ->select(['e.id','e.amount','e.entity','d.party','party.name as doc_party','d.id as doc','d.date','d.memo','d.type','d.actor','d.original','n.name'])
             ->selectRaw('SUM(e.amount) OVER (ORDER BY d.date,d.id,e.id ROWS UNBOUNDED PRECEDING) AS delta')
             ->orderBy('d.date')->orderBy('d.id')->orderBy('e.id')->offset($skip)->limit($take);
+        if(FxLines::exists($this->db)){
+            $q->leftJoin('cc_entry_fx as val','val.entry_id','=','e.id')
+              ->addSelect(['val.native','val.unit','val.rate','val.usd']);
+        }
         foreach($q->cursor() as $line){
             if($line->doc_party!==null && $line->entity!==$line->party){
                 $line->name=$line->name===null?$line->doc_party:$line->name.' · '.$line->doc_party;
             }
+            $line->movementUsd=$this->usdAmounts[$line->id]??null;
+            $line->runningUsd=$this->usdBalances[$line->id]??null;
             $line->running=$a['opening']+(int)$line->delta;
             $line->debit=max(0,(int)$line->amount);
             $line->credit=max(0,-(int)$line->amount);
@@ -156,14 +198,18 @@ final class GeneralLedger
                 foreach($row as &$v) if(is_string($v) && !is_numeric($v) && preg_match('/^[\s\x{FEFF}]*[=+@-]/u',$v))$v="'".$v;
                 fputcsv($fp,$row,',','"','');
             };
-            $write(['الفرع','العملة','رقم الحساب','الحساب','التاريخ','المستند','الحركة','الطرف أو الخزنة','البيان','المستخدم','مدين','دائن','الرصيد','الجانب','المستند المرتبط','نطاق مراكز التكلفة']);
+            $write(['الفرع','العملة','رقم الحساب','الحساب','التاريخ','المستند','الحركة','الطرف أو الخزنة','البيان','المستخدم','مدين','دائن','الرصيد','الجانب','المستند المرتبط','نطاق مراكز التكلفة','العملة الأصلية','المبلغ الأصلي الموقّع','المعامل','الحركة USD','الرصيد المتراكم USD']);
+            $historical=CenterSystem::exists($this->db)?$this->db->table('cc_queue')->whereNotNull('doc')->pluck('rates','doc')->all():[];
             foreach($this->accounts as $a){
                 $head=[$slug,$f['currency'],$a['code'],$a['node']['name']];
-                $write([...$head,$f['from'],'','الرصيد السابق',$this->choices[$f['entity']]??'','','','','',Reports::money(abs($a['opening'])),self::side($a['opening']),'',$this->centerTitle]);
+                $write([...$head,$f['from'],'','الرصيد السابق',$this->choices[$f['entity']]??'','','','','',Reports::money(abs($a['opening'])),self::side($a['opening']),'',$this->centerTitle,'','','','',$a['openUsd']===null?'':Reports::money($a['openUsd'])]);
                 foreach($this->lines($a,0,$a['count']) as $l){
-                    $write([...$head,$l->date,$l->doc,$l->label,$l->name,$l->memo,$l->actor,Reports::money($l->debit),Reports::money($l->credit),Reports::money(abs($l->running)),self::side($l->running),$l->original,$this->centerTitle]);
+                    $rates=isset($historical[$l->doc])?CenterSystem::decode($historical[$l->doc]):[];
+                    $rate=$l->rate??($f['currency']==='USD'?'1':($rates[$f['currency']]['rate']??''));
+                    $usd=$l->movementUsd;
+                    $write([...$head,$l->date,$l->doc,$l->label,$l->name,$l->memo,$l->actor,Reports::money($l->debit),Reports::money($l->credit),Reports::money(abs($l->running)),self::side($l->running),$l->original,$this->centerTitle,$l->unit??$f['currency'],Reports::money($l->native??$l->amount),$rate,$usd===null?'':Reports::money($usd),$l->runningUsd===null?'':Reports::money($l->runningUsd)]);
                 }
-                $write([...$head,$f['to'],'','إجمالي الفترة والرصيد الختامي',$this->choices[$f['entity']]??'','','',Reports::money($a['dr']),Reports::money($a['cr']),Reports::money(abs($a['closing'])),self::side($a['closing']),'',$this->centerTitle]);
+                $write([...$head,$f['to'],'','إجمالي الفترة والرصيد الختامي',$this->choices[$f['entity']]??'','','',Reports::money($a['dr']),Reports::money($a['cr']),Reports::money(abs($a['closing'])),self::side($a['closing']),'',$this->centerTitle,'','','','',$a['closeUsd']===null?'':Reports::money($a['closeUsd'])]);
             }
             fclose($fp);
         },"$slug-general-ledger-".$f['currency'].'-'.$f['to'].'.csv',['Content-Type'=>'text/csv; charset=UTF-8']);

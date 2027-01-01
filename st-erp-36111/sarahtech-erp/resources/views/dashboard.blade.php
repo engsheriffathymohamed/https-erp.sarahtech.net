@@ -12,7 +12,7 @@
 <div class="cards">
 @foreach(['sales'=>'صافي المبيعات','purchases'=>'صافي المشتريات','cash'=>'الخزائن والبنوك','due'=>'رصيد العملاء والمندوبين'] as $key=>$name)
 <section class="metric metric-{{$key}}"><div class="metric-label"><i><svg viewBox="0 0 24 24"><path d="{{$icons[$key]}}"/></svg></i><span>{{$name}}</span></div>
-@foreach($currencies as $c)<div dir="ltr" data-balance="{{$c}}" class="{{$loop->first?'value':'subvalue'}}">{{$money($summary->get($c)->$key??0)}} <small>{{$c}}</small></div>@endforeach
+@foreach($currencies as $c)<div dir="ltr" data-balance="{{$c}}" class="{{$loop->first?'value':'subvalue'}}">{{$money($summary->get($c)->$key??0)}} <small>{{$c}}</small>@if($c!=='USD'&&$summary->has($c))<small> · {{isset($summary->get($c)->{'usd_'.$key})?$money($summary->get($c)->{'usd_'.$key}):'—'}} USD</small>@endif</div>@endforeach
 </section>@endforeach</div></section>
 @if(empty($queueOnly) && (!isset($flow)||$flow->active))@include('shortcuts')@endif
 <div class="split">
@@ -60,7 +60,7 @@ $zero=round($high/$range*100,3);
 @endforeach
 </section></div>
 <section class="panel recent"><div class="section-head"><h2>أحدث المستندات المرحّلة</h2><a href="{{$base}}/documents">عرض الكل ←</a></div>
-<div class="scroll"><table><thead><tr><th>رقم</th><th>التاريخ</th><th>الحركة</th><th>الطرف</th><th>القيمة</th><th>المستخدم</th></tr></thead><tbody>
-@forelse($recent as $x)<tr><td><a href="{{$base}}/detail?id={{$x->id}}">#{{$x->id}}</a></td><td>{{$x->date}}</td><td>{{$types[$x->type]}}</td><td>{{$entities->get($x->party)->name??'—'}}</td><td><bdi>{{$money($x->total)}} {{$x->currency}}</bdi></td><td>{{$x->actor}}</td></tr>
-@empty<tr><td colspan="6" class="empty">لا توجد مستندات بعد في هذا الفرع.</td></tr>@endforelse
+<div class="scroll"><table><thead><tr><th>رقم</th><th>التاريخ</th><th>الحركة</th><th>الطرف</th><th>القيمة</th><th>المستخدم</th><th>التقييم USD</th></tr></thead><tbody>
+@forelse($recent as $x)<tr><td><a href="{{$base}}/detail?id={{$x->id}}">#{{$x->id}}</a></td><td>{{$x->date}}</td><td>{{$types[$x->type]}}</td><td>{{$entities->get($x->party)->name??'—'}}</td><td><bdi>{{$money($x->total)}} {{$x->currency}}</bdi></td><td>{{$x->actor}}</td>@php($recentUsd=$flow->inDollars($x->id,$x->total,$x->currency))<td>{{$recentUsd===null?'—':$money($recentUsd)}}</td></tr>
+@empty<tr><td colspan="7" class="empty">لا توجد مستندات بعد في هذا الفرع.</td></tr>@endforelse
 </tbody></table></div></section>

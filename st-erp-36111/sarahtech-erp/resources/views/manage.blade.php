@@ -32,11 +32,16 @@
 @endif
 </section>
 @elseif($page==='overview')
-<div class="panel scroll"><table><thead><tr><th>الفرع</th><th>العملة</th><th>المبيعات</th><th>المشتريات</th><th>الخزائن</th><th>العملاء والمندوبون</th></tr></thead><tbody>
+<div class="panel scroll"><table><thead><tr><th>الفرع</th><th>العملة</th><th>المبيعات</th><th>المشتريات</th><th>الخزائن</th><th>العملاء والمندوبون</th><th>مبيعات USD</th><th>مشتريات USD</th><th>خزائن USD</th><th>ذمم USD</th></tr></thead><tbody>
 @foreach($summary as $code=>$list)
-@forelse($list as $x)<tr><td><a href="{{url('/b/'.$code.'/dashboard')}}">{{$branches[$code]->name}}</a></td><td>{{$x->currency}}</td><td>{{$money($x->sales)}}</td><td>{{$money($x->purchases)}}</td><td>{{$money($x->cash)}}</td><td>{{$money($x->due)}}</td></tr>
-@empty<tr><td><a href="{{url('/b/'.$code.'/dashboard')}}">{{$branches[$code]->name}}</a></td><td colspan="5">لم تُسجّل حركات مالية</td></tr>@endforelse
-@endforeach</tbody></table></div>
+@forelse($list as $x)<tr><td><a href="{{url('/b/'.$code.'/dashboard')}}">{{$branches[$code]->name}}</a></td><td>{{$x->currency}}</td><td>{{$money($x->sales)}}</td><td>{{$money($x->purchases)}}</td><td>{{$money($x->cash)}}</td><td>{{$money($x->due)}}</td>@foreach(['usd_sales','usd_purchases','usd_cash','usd_due'] as $col)<td><bdi>{{$x->$col===null?'—':$money($x->$col)}}</bdi></td>@endforeach</tr>
+@empty<tr><td><a href="{{url('/b/'.$code.'/dashboard')}}">{{$branches[$code]->name}}</a></td><td colspan="9">لم تُسجّل حركات مالية</td></tr>@endforelse
+@endforeach</tbody><tfoot><tr><th colspan="6">إجمالي الفروع بالدولار قبل الاستبعادات</th>
+@foreach(['usd_sales','usd_purchases','usd_cash','usd_due'] as $metric)
+@php($amounts=collect($summary)->collapse()->pluck($metric))
+<th><bdi>{{$amounts->containsStrict(null)?'غير مكتمل':$money($amounts->sum())}}</bdi></th>
+@endforeach
+</tr></tfoot></table></div>
 @else
 <section class="panel"><h2>حساب جديد في {{$branch->name}}</h2>
 <form class="grid" action="{{$base}}/staff" method="post">@csrf<label>اسم المستخدم<input name="login" required></label><label>كلمة المرور<input type="password" autocomplete="new-password" name="password" minlength="10" maxlength="72" required></label>

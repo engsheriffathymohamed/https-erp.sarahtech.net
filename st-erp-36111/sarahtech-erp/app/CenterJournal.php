@@ -94,9 +94,28 @@ trait CenterJournal
                 $d['currency']=$source->currency;
             }
         }
+        $org=new Organization;
+        self::check(isset($org->linked[$this->slug][$id]),'اربط بطاقة المركز بالهيكل الإداري من شاشة بطاقات المراكز قبل الترحيل.');
+        $wallets=FxLines::wallets($this);
+        $selected=null;
+        if(!$reverse)foreach(['cash','other','party'] as $field){
+            if(empty($d[$field]))continue;
+            $e=$this->belongs($id,$d[$field]);
+            if(!in_array($e->kind,['cash','bank'],true))continue;
+            $wallet=$wallets[$e->id]??null;
+            self::check($wallet,'عرّف عملة واحدة للعهدة وحساب الترحيل في بطاقات المراكز. افصل العهدة التاريخية متعددة العملات.');
+            if($field==='other'&&$t==='cash_transfer')continue;
+            self::check(!$selected||$selected===$wallet[0],'استخدم تحويل خزنة عند اختلاف العملتين.');
+            $selected=$wallet[0];
+        }
+        if($selected){
+            self::check(empty($d['currency'])||$d['currency']===$selected,'العملة لا تطابق الخزينة.');
+            $d['currency']=$selected;
+        }
         $unit=$d['currency']??'';
         self::check(in_array($unit,$card['units'],true),'العملة غير مفعلة.');
         $rates=self::rates($db,$id,$card,$day);
+        if($reverse&&isset($src))$rates=self::decode($src->rates);
         foreach(array_unique([$unit,$card['local']]) as $u)self::check(isset($rates[$u]),"أدخل معامل $u للفترة قبل الحفظ.");
         if(($this->duties[$id]??'')==='store'&&in_array($t,['send','receive']))self::check(($d['medium']??'')==='goods','هذه الصلاحية للمخزن فقط.');
         if(($this->duties[$id]??'')==='cash')self::check(($d['medium']??'')!=='goods','هذه الصلاحية للخزينة فقط.');
@@ -111,6 +130,26 @@ trait CenterJournal
             $this->account($id,$d['counter']);
             self::check(isset($this->options('manual')[$d['counter']])&&$d['counter']!==$gl,'راجع الحساب الدائن.');
             $x['pair']=[['cc:'.$gl,null],['cc:'.$d['counter'],null]];
+            if(!empty($d['counter_unit'])||!empty($d['extra'])||!empty($d['counter_amount'])){
+                self::check(!empty($d['counter_unit'])&&!empty($d['counter_amount']),'أدخل العملة والمبلغ للدائن.');
+                $parts=[
+                    ['gl'=>$gl,'unit'=>$unit,'amount'=>$d['amount']??null,'side'=>'debit'],
+                    ['gl'=>$d['counter'],'unit'=>$d['counter_unit']??null,'amount'=>$d['counter_amount']??null,'side'=>'credit'],
+                    ...($d['extra']??[])
+                ];
+                $manual=$this->options('manual');
+                foreach($parts as $part){
+                    $this->account($id,$part['gl']);
+                    self::check(isset($manual[$part['gl']])&&in_array($part['unit'],$card['units'],true),'اختر حسابًا وعملة متاحة لكل سطر.');
+                    $v=Ledger::cents($part['amount'])*($part['side']==='credit'?-1:1);
+                    $x['mixed'][]=FxLines::line('cc:'.$part['gl'],null,$v,$part['unit'],$rates);
+                }
+                if(count(array_unique(array_column($parts,'unit')))===1){
+                    self::check(array_sum(array_column($x['mixed'],'native'))===0,'القيد غير متوازن بالعملة الأصلية.');
+                    $x['oneUnit']=true;
+                    foreach($x['mixed'] as $idx=>$part)$x['mixed'][$idx]['amount']=$part['native'];
+                }
+            }
         }elseif(in_array($t,['send','receive'])){
             self::check(!empty($d['medium']),'اختر طبيعة التحويل.');
             $this->peer($d);
@@ -132,6 +171,9 @@ trait CenterJournal
                 $b=$this->belongs($id,$d['other']??0,['bank','cash']);
                 self::check($b->id!==$e->id,'اختر حسابين مختلفين.');
                 $x['pair']=[[$b->kind==='bank'?'cash:110102':'cash',$b->id],$a];
+                $target=$wallets[$b->id][0];
+                if($target!==$unit)$x['mixed']=FxLines::exchange($this,$d,$x,$target);
+                else self::check(empty($d['received'])&&empty($d['fee']),'لعملة واحدة أدخل مبلغًا واحدًا وسجّل العمولة بإذن منفصل.');
             }
         }elseif(in_array($t,['payment','receipt','opening'])){
             if(in_array($kind,['customer','rep','supplier']))$this->belongs($id,$d['party']??0,$kind);
@@ -153,6 +195,10 @@ trait CenterJournal
         if(!$reverse&&!in_array($t,['stock','transfer'])){
             $d['split']=[$id=>'100'];$d['split_branch']=$this->slug;
         }
+        if(isset($x['mixed'])&&empty($x['oneUnit'])){
+            self::check(array_sum(array_column($x['mixed'],'amount'))===0,'مجموع المدين والدائن بالدولار غير متساوٍ.');
+            $d['currency']=$x['unit']='USD';
+        }
         return [$d,$x];
     }
     private function legacyCenter($doc){
@@ -172,13 +218,21 @@ trait CenterJournal
         try{
             $x['created']=$first;
             $doc=(new Ledger($db,$this->branch,$actor,$x))->post($data);
-            $rows=[];
+            $rows=[];$values=[];$persist=[];
+            $originalFx=!empty($data['original'])&&in_array($d['type'],['void','return'])?array_values(FxLines::forDoc($db,$data['original'])):[];
             foreach($db->table('entries as e')->leftJoin('entities as n','n.id','=','e.entity')->where('e.doc',$doc)->orderBy('e.id')->get(['e.*','n.kind','n.name']) as $line){
                 $code=$this->chart->code($line->account,$line->kind);
                 $reversal=in_array($d['type'],['void','return'],true);
                 if(!$reversal)$this->account($d['center'],$code);
                 else self::check(!$this->chart->nodes[$code]['group'],'راجع الحساب الأصلي قبل العكس.');
                 if($line->entity)$this->belongs($d['center'],$line->entity);
+                $i=count($rows);
+                $unit=$x['mixed'][$i]['unit']??$originalFx[$i]->unit??$x['unit'];
+                $native=$x['mixed'][$i]['native']??(isset($originalFx[$i])?-$originalFx[$i]->native:$line->amount);
+                $usd=self::convert($native,$x['rates'],$unit);
+                self::check($x['unit']!=='USD'||$usd===$line->amount,'قيمة السطر بالدولار غير مطابقة.');
+                $values[]=['unit'=>$unit,'native'=>$native,'rate'=>$x['rates'][$unit]['rate'],'usd'=>$usd];
+                $persist[]=['entry_id'=>$line->id]+$values[$i];
                 $rows[]=[(string)$code,$this->chart->nodes[$code]['name'],$line->name,$line->amount];
             }
             $stock=[];
@@ -189,7 +243,12 @@ trait CenterJournal
             self::check(($rows||$stock)&&array_sum(array_column($rows,3))===0,'القيد غير متوازن.');
             if(isset($x['goods']))Financials::validateStock($db,$this->branch);
             $preview=['rows'=>$rows,'stock'=>$stock,'currency'=>$x['unit'],'total'=>$db->table('documents')->where('id',$doc)->value('total')];
-            if($commit)$db->commit();
+            self::check(array_sum(array_column($values,'usd'))===0,'القيد غير متوازن بالدولار.');
+            $preview['values']=$values;
+            if($commit){
+                FxLines::record($db,$persist);
+                $db->commit();
+            }
             return [$preview,$x['rates'],$doc];
         }finally{if($db->transactionLevel()>$level)$db->rollBack($level);}
     }
@@ -205,6 +264,9 @@ trait CenterJournal
             'ref'=>'required|string|max:75|regex:/^[\p{L}\p{N}][\p{L}\p{N} ._\/-]*$/u','arrived'=>'nullable|date_format:Y-m-d\TH:i','months'=>'nullable|integer|min:0|max:60',
             'original'=>'nullable|integer|min:1','lines'=>'nullable|array|max:100','lines.*'=>'array:item,units,price','lines.*.units'=>'required|integer','lines.*.item'=>'required|integer',
             'lines.*.price'=>'nullable|string|max:16','side'=>'nullable|in:credit,debit','amount'=>'nullable|string|max:16','paid'=>'nullable|string|max:16',
+            'received'=>'nullable|string|max:16','fee'=>'nullable|string|max:16','counter_unit'=>'nullable|string|size:3','counter_amount'=>'nullable|string|max:16',
+            'extra'=>'nullable|array|max:22','extra.*'=>'array:gl,unit,side,amount','extra.*.gl'=>'required|string|max:10',
+            'extra.*.unit'=>'required|string|size:3','extra.*.side'=>'required|in:debit,credit','extra.*.amount'=>'required|string|max:16',
             'paymonth'=>'nullable|date_format:Y-m','nature'=>'nullable|string|max:150','counter'=>'nullable|string|max:10',
             'peer'=>'nullable|string|max:54','medium'=>'nullable|in:cash,custody,goods','qty'=>'nullable|integer|between:1,1000000','sku'=>'nullable|string|max:64',
             'item'=>'nullable|integer|min:1','cash'=>'nullable|integer|min:1','store'=>'nullable|integer|min:1','dest'=>'nullable|integer|min:1',
@@ -227,6 +289,7 @@ trait CenterJournal
         $origin=$t==='receive'?$d['peer'].'/'.$d['ref']:null;
         self::check(!$db->table('cc_queue')->where('id','<>',$old->id??0)->where(fn($q)=>$q->where('token',$d['token'])->orWhere('ref',$ref))->exists(),'رقم المرجع أو الطلب مستخدم بالفعل.');
         [$preview,$rates]=$this->simulate($d,$old->actor??$this->user->login);
+        if(empty($d['currency'])&&$t!=='cash_transfer')$d['currency']=$preview['currency'];
         $data=['body'=>self::json($d),'preview'=>self::json($preview),'rates'=>self::json($rates),'ref'=>$ref,'day'=>$d['date'],'peer'=>$d['peer']??null,'origin'=>$origin];
         $digest=hash('sha256',self::json($data));
         if($r->boolean('preview'))return response()->json(compact('preview','rates','digest'));
@@ -272,6 +335,8 @@ trait CenterJournal
         }
         $rates=self::rates($db,$id,$c,$x['date']);
         self::check(isset($rates[$c['local']]),'معامل المركز غير متاح.');
+        $converted=array_map(fn($line)=>self::convert($line[3],$rates,$c['local']),$rows);
+        self::check(array_sum($converted)===0,'راجع تقريب أطراف التسوية بالدولار.');
         $ref='ADJ:'.$fact->ref;
         self::check(!$db->table('cc_queue')->where('ref',$ref)->exists(),'مرجع مكرر.');
         $data=['body'=>self::json($d),'preview'=>self::json(['rows'=>$rows,'stock'=>[],'currency'=>$c['local'],'total'=>array_sum(array_filter($x['lines'],fn($v)=>$v>0))]),'rates'=>self::json($rates),'ref'=>$ref,'day'=>$x['date']];
@@ -280,6 +345,14 @@ trait CenterJournal
     public function review(Request $r){
         $v=$r->validate(['ticket'=>'required|integer|min:1','version'=>'required|integer|min:1','why'=>'nullable|string|max:250']);
         $db=$this->db;
+        if(!$r->boolean('cancel')&&!FxLines::exists($db)){
+            $pending=$db->table('cc_queue')->find($v['ticket']);
+            abort_unless($pending&&$this->can($pending->center,'review'),403);
+            if($pending->status==='pending'&&!in_array($this->user->id,[$pending->author,$pending->editor],true)
+                &&$pending->kind!=='adjust'&&!empty(self::decode($pending->preview)['rows'])){
+                Organization::snapshot();
+            }
+        }
         return $db->transaction(function()use($db,$v,$r){
             $q=$db->table('cc_queue')->find($v['ticket']);
             abort_unless($q&&$this->can($q->center,'review'),403);
@@ -307,6 +380,7 @@ trait CenterJournal
                 ClosingBook::input(Request::create('/','POST',$d),$db,$this->branch,$origin,$this->base);
                 $x=self::decode($db->table('fin_inputs')->orderByDesc('id')->value('payload'));
                 $preview=self::decode($q->preview);
+                self::check(array_sum(array_map(fn($line)=>self::convert($line[3],$rates,$card['local']),$preview['rows']))===0,'التسوية غير متوازنة بالدولار.');
                 foreach($preview['rows'] as $row){
                     $this->account($q->center,$row[0]);
                     self::check(($x['lines'][$row[0]]??null)===$row[3],'تغيّرت التسوية.');
@@ -314,6 +388,7 @@ trait CenterJournal
             }else{
                 [$preview,$rates,$doc]=$src->simulate($d,$q->actor,true,$q->created);
             }
+            if(!isset(self::decode($q->preview)['values']))unset($preview['values']);
             self::check($q->preview===self::json($preview)&&$q->rates===self::json($rates),'تغيّرت الحسابات أو المعاملات. أعد المعاينة والحفظ قبل الاعتماد.');
             $approval=['status'=>'posted','reviewer'=>$this->user->id,'review_name'=>$this->user->login,'approved'=>gmdate('Y-m-d H:i:s'),'doc'=>$doc];
             self::check($db->table('cc_queue')->where(['id'=>$q->id,'version'=>$q->version,'status'=>'pending'])->update($approval)===1,'تعارض في المراجعة.');

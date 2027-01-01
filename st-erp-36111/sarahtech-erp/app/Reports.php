@@ -11,12 +11,23 @@ class Reports
     }
 
     public function summary(){
-        return $this->db->select("SELECT currency,
+        $native=FxLines::native($this->db)->toSql();
+        $fx=FxLines::exists($this->db);
+        $join=$fx?' LEFT JOIN cc_entry_fx fx ON fx.entry_id=e.id ':' ';
+        $usd=$fx?'CASE WHEN e.iso=\'USD\' THEN e.amount ELSE fx.usd END':"CASE WHEN e.iso='USD' THEN e.amount END";
+        $columns=[];
+        foreach(['sales'=>["(account IN ('sales','discount') OR account LIKE 'sales:%' OR account LIKE 'discount:%' OR account LIKE 'cc:41%' OR account LIKE 'cc:43%' OR account LIKE 'cc:44%')",'-'],
+                 'purchases'=>["(account='purchases' OR account LIKE 'purchases:%')",''],
+                 'cash'=>["(account='cash' OR account LIKE 'cash:%')",''],
+                 'due'=>["(account='party' AND en.kind IN ('customer','rep'))",'']] as $k=>[$condition,$sign]){
+            $columns[]="CASE WHEN SUM(CASE WHEN $condition AND ($usd) IS NULL THEN 1 ELSE 0 END)=0 THEN ".$sign."SUM(CASE WHEN $condition THEN ($usd) ELSE 0 END) END AS usd_$k";
+        }
+        return $this->db->select("SELECT e.iso as currency,".implode(',',$columns).",
             -SUM(CASE WHEN (account IN ('sales','discount') OR account LIKE 'sales:%' OR account LIKE 'discount:%' OR account LIKE 'cc:41%' OR account LIKE 'cc:43%' OR account LIKE 'cc:44%') THEN amount ELSE 0 END) sales,
             SUM(CASE WHEN (account='purchases' OR account LIKE 'purchases:%') THEN amount ELSE 0 END) purchases,
             SUM(CASE WHEN (account='cash' OR account LIKE 'cash:%') THEN amount ELSE 0 END) cash,
             SUM(CASE WHEN account='party' AND en.kind IN ('customer','rep') THEN amount ELSE 0 END) due
-            FROM entries e JOIN documents d ON d.id=e.doc LEFT JOIN entities en ON en.id=e.entity GROUP BY currency ORDER BY currency");
+            FROM ($native) e $join LEFT JOIN entities en ON en.id=e.entity GROUP BY e.iso ORDER BY e.iso");
     }
 
     public function dashboard(){
@@ -45,16 +56,24 @@ class Reports
         $from=$filters['from']??null;$to=$filters['to']??null;
         $entity=$filters['entity']??null;$currency=$filters['currency']??null;
         $query=$db->table('documents as d');
-        if($currency && $page!=='inventory') $query->where('d.currency',$currency);
+        if(in_array($page,['accounts','cash','journal'],true)){
+            $query->joinSub(FxLines::native($db),'e','e.doc','=','d.id');
+            if($currency)$query->where('e.iso',$currency);
+        }elseif($currency && $page!=='inventory') $query->where('d.currency',$currency);
         if ($page!=='dues'){
             if($to) $query->where('d.date','<=',$to);
             if($from && !in_array($page,['inventory','accounts'])) $query->where('d.date','>=',$from);
         }
         if($page==='documents'){
             $headers=['رقم','التاريخ','النوع','الطرف','القيمة','عند الفوترة','العملة','المستخدم','البيان'];
-            if($entity)$query->where('d.party',$entity);
-            foreach($query->leftJoin('entities as n','n.id','=','d.party')->orderByDesc('d.id')->get(['d.*','n.name']) as $x)
-                $rows[]=[$x->id,$x->date,$types[$x->type],$x->name,$money($x->total),$money($x->paid),$x->currency,$x->actor,$x->memo];
+            if($entity)$query->where(fn($q)=>$q->where('d.party',$entity)->orWhereExists(
+                fn($p)=>$p->from('entries as p')->whereColumn('p.doc','d.id')->where('p.account','party')->where('p.entity',$entity)
+            ));
+            $linked=$db->table('entries as p')->join('entities as a','a.id','=','p.entity')->where('p.account','party')
+                ->selectRaw('p.doc, group_concat(DISTINCT a.name) as parties')->groupBy('p.doc');
+            foreach($query->leftJoin('entities as n','n.id','=','d.party')->leftJoinSub($linked,'l','l.doc','=','d.id')
+                ->orderByDesc('d.id')->get(['d.*','n.name','l.parties']) as $x)
+                $rows[]=[$x->id,$x->date,$types[$x->type],$x->name??$x->parties,$money($x->total),$money($x->paid),$x->currency,$x->actor,$x->memo];
         }elseif($page==='inventory'){
             $headers=['المخزن','الصنف','السابق','وارد','صادر','الرصيد'];
             if($entity)$query->where(fn($q)=>$q->where('s.item',$entity)->orWhere('s.store',$entity));
@@ -66,18 +85,18 @@ class Reports
         }elseif($page==='accounts'){
             $headers=['الطرف','الفئة','العملة','السابق','مدين','دائن','الرصيد (مدين +)'];
             if($entity)$query->where('e.entity',$entity);
-            $query->join('entries as e','e.doc','=','d.id')->join('entities as n','n.id','=','e.entity')->where(fn($q)=>$q->whereIn('e.account',['party','cash','cc:110401','cc:110406'])->orWhere('e.account','like','cash:%'));
-            foreach($query->selectRaw("n.name,n.kind,d.currency,SUM(CASE WHEN d.date<? THEN amount ELSE 0 END) prev,
+            $query->join('entities as n','n.id','=','e.entity')->where(fn($q)=>$q->whereIn('e.account',['party','cash','cc:110401','cc:110406'])->orWhere('e.account','like','cash:%'));
+            foreach($query->selectRaw("n.name,n.kind,e.iso currency,SUM(CASE WHEN d.date<? THEN amount ELSE 0 END) prev,
                 SUM(CASE WHEN d.date>=? AND amount>0 THEN amount ELSE 0 END) debit,SUM(amount) balance",[$from??'',$from??''])
-                ->groupBy('n.id','d.currency')->orderBy('n.name')->get() as $x)
+                ->groupBy('n.id','e.iso')->orderBy('n.name')->get() as $x)
                 $rows[]=[$x->name,$kinds[$x->kind],$x->currency,$money($x->prev),$money($x->debit),$money($x->prev+$x->debit-$x->balance),$money($x->balance)];
         }elseif(in_array($page,['cash','journal'])){
             $headers=['مستند','التاريخ','الحركة','الحساب','الاسم','مدين','دائن','العملة','البيان'];
-            $query->join('entries as e','e.doc','=','d.id')->leftJoin('entities as n','n.id','=','e.entity');
+            $query->leftJoin('entities as n','n.id','=','e.entity');
             if($page==='cash')$query->where(fn($q)=>$q->where('e.account','cash')->orWhere('e.account','like','cash:%'));
             if($entity)$query->where('e.entity',$entity);
             $chart=new Chart;
-            foreach($query->select('d.*','e.account','n.name','n.kind','e.amount')->orderByDesc('d.date')->orderByDesc('d.id')->orderBy('e.id')->get() as $x)
+            foreach($query->select('d.id','d.type','d.date','d.memo','e.iso as currency','e.account','n.name','n.kind','e.amount')->orderByDesc('d.date')->orderByDesc('d.id')->orderBy('e.id')->get() as $x)
                 if(empty($filters["gl"]) || str_starts_with($chart->code($x->account,$x->kind),$filters["gl"]))
                     $rows[]=[$x->id,$x->date,$types[$x->type],$chart->label($x->account,$x->kind),$x->name,$money(max(0,$x->amount)),$money(max(0,-$x->amount)),$x->currency,$x->memo];
         }elseif($page==='dues'){

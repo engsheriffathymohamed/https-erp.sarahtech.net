@@ -43,8 +43,8 @@ $selfQ=in_array($user->id,[$ticket->author,$ticket->editor],true);
 @if(isset($logPart['preview']))@foreach(\App\CenterSystem::decode($logPart['preview'])['rows'] as $part)<br>{{$part[0]}} · {{$money($part[3])}}@endforeach @endif</p>@endforeach
 </details></td>
 <td>{{$ticket->day}}<br><small>{{\Carbon\CarbonImmutable::parse($ticket->day)->diffInDays(\Carbon\CarbonImmutable::parse($ticket->created)->startOfDay())}} يوم</small></td>
-@foreach([1,-1] as $sign)<td>@foreach($entryQ['rows'] as [$numQ,$accQ,$whoQ,$amtQ])@continue($sign*$amtQ<=0)
-<div>{{$numQ}} · {{$accQ}} {{$whoQ}}<br><bdi>{{$money(abs($amtQ))}} {{$entryQ['currency']}}</bdi><br><small><bdi>{{$money(\App\CenterSystem::convert(abs($amtQ),$fxQ,$entryQ['currency']))}} USD</bdi></small></div>
+@foreach([1,-1] as $sign)<td>@foreach($entryQ['rows'] as $idxQ=>[$numQ,$accQ,$whoQ,$amtQ])@continue($sign*$amtQ<=0)
+<div>{{$numQ}} · {{$accQ}} {{$whoQ}}<br><bdi>{{$money(abs($entryQ['values'][$idxQ]['native']??$amtQ))}} {{$entryQ['values'][$idxQ]['unit']??$entryQ['currency']}}</bdi><br><small><bdi>{{$money(\App\CenterSystem::convert(abs($amtQ),$fxQ,$entryQ['currency']))}} USD</bdi></small></div>
 @endforeach
 @foreach($entryQ['stock'] as $movement)@if($movement[2]*$sign>0)<div>{{$movement[0]}} · {{$movement[1]}} · {{abs($movement[2])}} وحدة</div>@endif @endforeach</td>@endforeach
 <td>{{$ticket->actor}}<br>{{$ticket->created}}<br>@if($ticket->modified)تعديل {{$ticket->modified}}@endif @if(!empty($dataQ['arrived']))وصول {{$dataQ['arrived']}}@endif</td>

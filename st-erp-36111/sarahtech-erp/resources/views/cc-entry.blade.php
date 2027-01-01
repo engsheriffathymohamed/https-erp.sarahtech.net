@@ -15,12 +15,8 @@ $glDefault=$pick('gl',count($opts)===1?(string)array_key_first($opts):'');
 $fields=$entities->filter(fn($e)=>isset($available[$flow->links[$e->id]??'']))->map(fn($e)=>[$e->id,$flow->links[$e->id],$e->kind,$e->name.' · '.$e->code])->values()->all();
 $acl=collect($available)->map(fn($c)=>[$c['accounts'],$c['units']])->all();
 $glKinds=[];foreach($opts as $num=>$caption)$glKinds[$num]=\App\CenterSystem::kindFor($num);
-$routeMap=[];
-foreach(\App\TreasuryRoutes::list($slug) as $mapped){
-    if(isset($available[$mapped->center])&&in_array($mapped->gl,$available[$mapped->center]['accounts'],true))
-        $routeMap[$mapped->entity][$mapped->unit]=$mapped->gl;
-}
-$splitFunds=['cash'=>$flow->chart->nodes['110101']['group'],'bank'=>$flow->chart->nodes['110102']['group']];
+$wallets=\App\FxLines::wallets($flow);
+
 $funds=$transfer?$flow->destinations():[];
 @endphp
 <div class="cc">
@@ -50,7 +46,7 @@ $funds=$transfer?$flow->destinations():[];
 <div class="cc-grid">
 <label>{{$transfer?'مرجع التحويل المشترك':($voucher?'رقم الإذن / المرجع':'الرقم المرجعي')}}<input required name="ref" value="{{$pick('ref',$pref)}}" maxlength="75"></label>
 <label>تاريخ العملية<input type="date" required name="date" value="{{$pick('date',date('Y-m-d'))}}" max="{{date('Y-m-d')}}"></label>
-@if(!$reverse)<label>عملة العملية<select required name="currency"></select></label>@endif
+@if(!$reverse)<label><span id="unit-label">عملة العملية</span><select required name="currency"></select></label>@endif
 <label>وصول تقرير الورشة · اختياري UTC<input name="arrived" type="datetime-local" value="{{$pick('arrived')}}"></label>
 @if($transfer)
 <label>المركز المقابل<select name="peer" required><option value="">اختر</option>@foreach($funds as $key=>$target)<option value="{{$key}}" @selected($key===$pick('peer'))>{{$target}}</option>@endforeach</select></label>
@@ -61,6 +57,10 @@ $funds=$transfer?$flow->destinations():[];
 @endif
 @if($type==='manual')
 <label>الحساب الدائن<select name="counter" required><option value="">اختر</option>@foreach($opts as $num=>$caption)<option value="{{$num}}" @selected($pick('counter')==$num)>{{$num}} · {{$caption}}</option>@endforeach</select></label>
+@endif
+@if($type==='manual')
+<label>عملة الطرف الدائن<select name="counter_unit" data-unit data-was="{{$pick('counter_unit')}}"></select></label>
+<label>المبلغ الدائن<input name="counter_amount" value="{{$pick('counter_amount')}}" type="number" step=".01" min=".01" placeholder="بنفس مبلغ المدين"></label>
 @endif
 @if($invoice||$voucher||in_array($type,['opening','expense','discount']))
 <label><span id="cc-party">الطرف</span><select name="party" data-entity="party" data-was="{{$pick('party')}}"></select></label>
@@ -73,7 +73,10 @@ $funds=$transfer?$flow->destinations():[];
 @endif
 @if($invoice||$transfer||$voucher||in_array($type,['income','expense','deposit','cash_transfer']))
 <label><span id="cc-cash">الخزينة أو البنك</span><select data-entity="cash" data-was="{{$pick('cash')}}" name="cash"></select></label>
-@if($type==='cash_transfer')<label>إلى خزينة أو بنك<select data-entity="other" data-was="{{$pick('other')}}" name="other"></select></label>@endif
+@if($type==='cash_transfer')<label>إلى خزينة أو بنك<select data-entity="other" data-was="{{$pick('other')}}" name="other"></select></label>
+<label hidden><span id="fx-target"></span><input name="received" type="number" step=".01" min=".01" value="{{$pick('received')}}" disabled></label>
+<label hidden><span id="fx-fee"></span><input type="number" step=".01" min="0" name="fee" value="{{$pick('fee')}}" disabled></label>
+@endif
 @endif
 @if($reverse||$voucher||$type==='discount')<label>{{$reverse?'المستند الأصلي':'رقم الفاتورة للتخصيص إن وجدت'}}<input name="original" type="number" min="1" value="{{$pick('original')}}" @required($reverse)></label>@endif
 @if($type==='opening')<label>الجانب<select name="side"><option value="debit">مدين</option><option value="credit" @selected($pick('side')==='credit')>دائن</option></select></label>@endif
@@ -91,6 +94,11 @@ $funds=$transfer?$flow->destinations():[];
 @endif
 @if($invoice)<div class="cc-grid"><label>المدفوع<input name="paid" type="number" step=".01" min="0" required value="{{$pick('paid',0)}}"></label>
 <label>أقساط شهرية<input type="number" name="months" min="0" max="60" value="{{$pick('months',0)}}"></label><p id="invoice-total"></p></div>@endif
+@if($type==='manual')
+<div id="manual-more"></div>
+<button type="button" id="add-part" class="quiet">＋ طرف إضافي</button>
+<p>للقيد البسيط اترك حقلي الدائن الإضافيين فارغين. للقيد المركب حدّد عملة ومبلغ كل طرف. يُراجع الاتزان بالدولار.</p>
+@endif
 <label>{{$reverse?'سبب التصحيح':'البيان ومرجع تقرير الورشة'}}<input name="memo" maxlength="500" value="{{$pick('memo')}}" @required($reverse)></label>
 <div class="cc-row"><button id="preview" type="button" class="quiet">معاينة القيد</button><a href="{{$base}}/catalog">البيانات الأساسية</a></div>
 <div id="cc-preview" aria-live="polite"></div>
@@ -100,8 +108,31 @@ $funds=$transfer?$flow->destinations():[];
 <script>
 (()=>{
  const form=document.getElementById('cc-entry'),f=form.elements,find=id=>document.getElementById(id),save=find('cc-save'),panel=find('cc-preview');
- const cards=@json($acl),entities=@json($fields),kinds=@json($glKinds),type=@json($type),unit=@json($pick('currency',$branch->currency)),labels=@json(config('erp.kinds'));
- const routeMap=@json($routeMap),splitFunds=@json($splitFunds);
+ const cards=@json($acl),entities=@json($fields),kinds=@json($glKinds),type=@json($type),unit=@json($pick('currency','')),labels=@json(config('erp.kinds'));
+ const wallets=@json($wallets),extras=@json($edit['extra']??[]);
+ let part=0,locked=false,lastCenter='';
+ function listUnits(el,id){
+   const value=el.value||el.dataset.was;el.dataset.was='';
+   el.replaceChildren(new Option('اختر العملة',''),...cards[id][1].map(x=>new Option(x,x)));
+   el.value=cards[id][1].includes(value)?value:'';
+ }
+ function addPart(data={}){
+   if(find('manual-more').children.length>=22)return;
+   const row=document.createElement('div'),prefix='extra['+(part++)+']';
+   row.className='cc-grid';
+   for(const [name,title] of [['gl','الحساب'],['side','الجانب'],['unit','العملة'],['amount','المبلغ']]){
+     const label=document.createElement('label'),el=document.createElement(name==='amount'?'input':'select');
+     label.textContent=title;label.append(el);row.append(label);el.required=true;el.name=prefix+'['+name+']';
+     if(name==='side')el.replaceChildren(new Option('مدين','debit'),new Option('دائن','credit'));
+     if(name==='gl')el.replaceChildren(...options.filter(o=>!o.value||cards[f.center.value][0].includes(o.value)).map(o=>o.cloneNode(true)));
+     if(name==='unit')listUnits(el,f.center.value);
+     if(name==='amount'){el.type='number';el.step='.01';el.min='.01'}
+     if(data[name])el.value=data[name];
+   }
+   const remove=document.createElement('button');remove.type='button';remove.className='quiet';remove.textContent='حذف الطرف';
+   remove.onclick=()=>{row.remove();reset()};row.append(remove);find('manual-more').append(row);reset();
+ }
+ if(find('add-part'))find('add-part').onclick=()=>addPart();
  const options=[...f.gl.options],centers=[...f.center.options],invoice=@json($invoice);
  let revision=0,first=true;
  function reset(){revision++;save.disabled=true;f.digest.value='';panel.replaceChildren();
@@ -120,7 +151,11 @@ $funds=$transfer?$flow->destinations():[];
  find('cc-note').textContent=!gl?'ابحث عن حساب تفصيلي ثم اختره.':!valid.length?'لا يوجد مركز مخوّل بهذا الحساب.':!id?'اختر المركز لعرض بياناته.':'٣ · '+f.center.selectedOptions[0].textContent+' · اختر البيانات التابعة لهذا المركز فقط.';
  if(!id)return;
  const medium=f.medium?.value,goods=medium==='goods';
- if(f.currency){const cur=first?unit:f.currency.value;f.currency.replaceChildren(...cards[id][1].map(x=>new Option(x,x)));if(cards[id][1].includes(cur))f.currency.value=cur}
+ if(f.counter_unit){
+   listUnits(f.counter_unit,id);
+   if(lastCenter&&lastCenter!==id)find('manual-more').replaceChildren();
+   if(first)Object.values(extras).forEach(addPart);
+ }
  if(f.counter)for(const o of f.counter.options)o.disabled=!!o.value&&(gl===o.value||!cards[id][0].includes(o.value));
  const person=({sale:'customer',rep:'rep',purchase:'supplier',discount:'customer,rep'})[type]||kinds[gl];
  display(f.paymonth,gl==='5202');display(f.nature,person==='asset');display(f.sku,goods);display(f.qty,goods);
@@ -134,22 +169,41 @@ $funds=$transfer?$flow->destinations():[];
  const before=first?el.dataset.was:el.value;
  el.replaceChildren(new Option(key==='cash'&&invoice?'دون دفعة':'اختر',''));
  for(const [eid,c,k,caption] of entities)if(String(c)===id&&filter.split(',').includes(k)){
-   const routed=routeMap[eid]?.[f.currency?.value];
-   if(splitFunds[k]){
-     if(!routed)continue;
+   const wallet=wallets[eid],routed=wallet?.[1];
+   if(['bank','cash'].includes(k)){
+     if(!wallet)continue;
      if(((key==='cash'&&['deposit','cash_transfer'].includes(type))||(key==='party'&&k==='bank'))&&routed!==gl)continue;
    }
-   el.add(new Option(caption+(routed?' · '+routed:''),eid));
+   el.add(new Option(caption+(routed?' · '+routed+' · '+wallet[0]:''),eid));
  }
  if(el.options.length===1&&((['cash','other'].includes(key)&&filter.includes('cash'))||filter==='bank')){
-   find('cc-note').textContent='لا توجد عهدة مطابقة للمركز والحساب والعملة. راجع توجيه الخزائن والبنوك في بطاقة المركز.';
+   find('cc-note').textContent='لا توجد عهدة مطابقة. راجع ربط العملة والحساب في بطاقات المراكز. عند البيع الآجل دون تحصيل اترك الدفعة صفرًا.';
  }
  el.value=[...el.options].some(o=>o.value===before)?before:'';
  }
+ if(f.currency){
+   const fixed=wallets[f.cash?.value]?.[0]||wallets[f.party?.value]?.[0];
+   const previous=first?unit:(!locked&&lastCenter===id?f.currency.value:'');
+   locked=!!fixed;
+   f.currency.disabled=locked;
+
+   find('unit-label').textContent=locked?'عملة الخزينة · تلقائية':'عملة العملية · مطلوبة';
+   if(locked)f.currency.replaceChildren(new Option(fixed,fixed));
+   else{listUnits(f.currency,id);f.currency.value=cards[id][1].includes(previous)?previous:''}
+   if(f.other){
+     const target=wallets[f.other.value]?.[0],fx=!!(target&&fixed&&target!==fixed);
+     display(f.received,fx);display(f.fee,fx,false);
+     find('fx-target').textContent='المستلم فعليًا · '+target;
+     find('fx-fee').textContent='عمولة إضافية من المصدر · '+fixed;
+     if(fx)find('cc-note').textContent='تحويل عملات · أدخل المرسل دون العمولة والمستلم الفعلي. تُعرض الفروق والعمولة منفصلة في المعاينة.';
+   }
+ }
+ lastCenter=id;
  first=false;
  }
  find('cc-find').oninput=e=>{f.gl.replaceChildren(options[0],...options.slice(1).filter(o=>o.textContent.includes(e.target.value.trim())));f.gl.value='';refresh()};
- f.gl.onchange=f.center.onchange=refresh;if(f.currency)f.currency.onchange=refresh;if(f.medium)f.medium.onchange=refresh;
+ f.gl.onchange=f.center.onchange=refresh;for(const key of ['cash','other','party'])if(f[key])f[key].onchange=refresh;if(f.medium)f.medium.onchange=refresh;
+ form.addEventListener('formdata',e=>{if(f.currency?.disabled)e.formData.set('currency',f.currency.value)});
  form.addEventListener('input',reset);form.addEventListener('change',reset);
  let no=find('cc-lines')?.children.length||0;
  if(find('cc-more'))find('cc-more').onclick=()=>{let list=find('cc-lines');if(list.children.length>=100)return;
@@ -162,7 +216,11 @@ $funds=$transfer?$flow->destinations():[];
  if(!res.ok||!x.preview)throw Error(Object.values(x.errors||{}).flat().join(' · ')||'تعذر التحقق من الطلب');
  const p=x.preview;panel.replaceChildren();
  const add=s=>{let a=document.createElement('p');a.className='hint';a.textContent=s;panel.append(a)};
- for(const [code,title,name,amt] of p.rows)add((amt>0?'مدين ':'دائن ')+code+' · '+title+' '+(name||'')+' · '+(Math.abs(amt)/100).toFixed(2)+' '+p.currency+' · '+(Math.abs(amt)/100/Number(x.rates[p.currency].rate)).toFixed(2)+' USD');
+ for(const [idx,[code,title,name,amt]] of p.rows.entries()){
+ const val=p.values[idx];
+ add((amt>0?'مدين ':'دائن ')+code+' · '+title+' '+(name||'')+' · '+(Math.abs(val.native)/100).toFixed(2)+' '+val.unit+' · معامل '+val.rate+' · '+(Math.abs(val.usd)/100).toFixed(2)+' USD');
+ }
+ if(p.rows.length)add('إجمالي كل جانب · '+(p.values.reduce((n,r)=>n+Math.max(0,r.usd),0)/100).toFixed(2)+' USD');
  for(const [item,store,qty] of p.stock)add(store+' · '+item+' · '+qty);
  f.digest.value=x.digest;save.disabled=false;
  }catch(e){if(v===revision)panel.textContent=e instanceof SyntaxError?'أعد تحميل الصفحة وراجع صلاحيتك.':e.message}

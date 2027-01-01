@@ -10,19 +10,28 @@ $current=$edit?$centers[$edit]:null;
 <label>من تاريخ<input type="date" name="from" value="{{$from}}"></label>
 <label>حتى تاريخ<input type="date" name="to" required value="{{$to}}"></label>
 <label>العملة<select name="currency">@foreach($currencies as $cur)<option @selected($cur===$currency)>{{$cur}}</option>@endforeach</select></label>
+<label><input type="checkbox" name="usd_only" value="1" @checked(request()->boolean('usd_only'))> عرض المقابل بالدولار فقط</label>
 <button>عرض التقرير</button>
 </form>
 <div class="row"><span>الفترة من <bdi>{{$from?:'بداية التسجيل'}}</bdi> حتى <bdi>{{$to}}</bdi></span><bdi>{{$currency}}</bdi></div>
-<div class="scroll"><table>
-<thead><tr><th>مركز التكلفة</th><th>المبيعات</th><th>الخصومات</th><th>الإيرادات الأخرى</th><th>المشتريات</th><th>المصروفات</th><th>التفاصيل</th></tr></thead>
+<small>تحدد العملة مستندات الفترة. تُعرض القيود متعددة العملات ضمن USD. للمقارنة عبر العملات افتح «تقارير المراكز بالدولار». تعني الشرطة أن المعامل غير متاح.</small>
+@if(request()->boolean('usd_only'))
+<style>#center-summary tr > :nth-child(n+2):nth-child(-n+6){display:none}</style>
+@endif
+<div class="scroll"><table id="center-summary">
+<thead><tr><th>مركز التكلفة</th><th>المبيعات</th><th>الخصومات</th><th>الإيرادات الأخرى</th><th>المشتريات</th><th>المصروفات</th><th>التفاصيل</th><th>مبيعات USD</th><th>خصومات USD</th><th>إيرادات أخرى USD</th><th>مشتريات USD</th><th>مصروفات USD</th></tr></thead>
 <tbody>
+@php
+
+$displayCenter=fn($id,$kind)=>array_key_exists($kind,$centerUsd[$id]??[])&&$centerUsd[$id][$kind]===null?'—':$money($centerUsd[$id][$kind]??0);
+@endphp
 @foreach($rows as $key=>$values)
 <tr><td><span>@if($key==='unassigned')غير موزّع @else<b>{{$key}} · {{$centers[$key]->name}}</b> {{$centers[$key]->active?'':'(موقوف)'}}@endif</span></td>
 @foreach($values as $value)<td><bdi>{{$money($value)}}</bdi></td>@endforeach
 <td><span><a href="{{$base}}/ledger?{{$periodLink($key)}}">الأستاذ</a> · <a href="{{$base}}/trial?{{$periodLink($key)}}">الميزان</a>
-@if($user->owner && $key!=='unassigned') · <a href="{{$base}}/workshops?card={{$key}}#card-edit">البطاقة</a>@endif</span></td></tr>
+@if($user->owner && $key!=='unassigned') · <a href="{{$base}}/workshops?card={{$key}}#card-edit">البطاقة</a>@endif</span></td>@foreach($values as $name=>$v)<td>{{$displayCenter($key,$name)}}</td>@endforeach</tr>
 @endforeach
-<tr><td><strong>الإجمالي</strong></td>@foreach($totals as $value)<td><strong><bdi>{{$money($value)}}</bdi></strong></td>@endforeach<td>—</td></tr>
+<tr><td><strong>الإجمالي</strong></td>@foreach($totals as $value)<td><strong><bdi>{{$money($value)}}</bdi></strong></td>@endforeach<td>—</td>@foreach($totals as $name=>$v)<td>{{$displayCenter('total',$name)}}</td>@endforeach</tr>
 </tbody></table></div>
 <small>«غير موزّع» يشمل الحركات السابقة وأي مستند حُفظ دون نسب. هذه مقارنة لحركة الحسابات ولا تحسب صافي الربح.</small>
 </section>
