@@ -1,0 +1,5 @@
+<?php
+// Copy to config/activation.php only on a new installation.
+// Replace the empty value with the result of password_hash() for
+// a private 40-character activation token. Do not commit that file.
+return '';

@@ -1,0 +1,23 @@
+# Host-specific configuration, credentials and installation data
+.env
+.env.*
+**/config/activation.php
+auth.json
+**/storage/
+**/bootstrap/cache/
+**/vendor/
+*.sqlite*
+*.db
+*.sql.gz
+*.log
+*.key
+*.pem
+*.p12
+*.pfx
+*.bak
+*.zip
+!dependencies/vendor.zip
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

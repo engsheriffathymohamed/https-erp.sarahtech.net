@@ -1,0 +1,34 @@
+CREATE TABLE IF NOT EXISTS entities (
+ id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, code TEXT, phone TEXT,
+ legacy_id INTEGER, actor TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(kind,name), UNIQUE(kind,code), UNIQUE(kind,legacy_id)
+);
+CREATE TABLE IF NOT EXISTS documents (
+ id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, type TEXT NOT NULL, date TEXT NOT NULL,
+ party INTEGER REFERENCES entities(id), currency TEXT NOT NULL, total INTEGER NOT NULL CHECK(total>=0),
+ paid INTEGER NOT NULL CHECK(paid BETWEEN 0 AND total), memo TEXT, actor TEXT NOT NULL,
+ original INTEGER REFERENCES documents(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_reversal ON documents(original) WHERE type IN ('void','return');
+CREATE INDEX IF NOT EXISTS doc_date ON documents(date,currency);
+CREATE TABLE IF NOT EXISTS lines (
+ id INTEGER PRIMARY KEY, doc INTEGER NOT NULL REFERENCES documents(id), item INTEGER NOT NULL REFERENCES entities(id),
+ units INTEGER NOT NULL CHECK(units>0), price INTEGER NOT NULL CHECK(price>=0)
+);
+CREATE TABLE IF NOT EXISTS stock (
+ id INTEGER PRIMARY KEY, doc INTEGER NOT NULL REFERENCES documents(id), item INTEGER NOT NULL REFERENCES entities(id),
+ store INTEGER NOT NULL REFERENCES entities(id), qty INTEGER NOT NULL CHECK(qty<>0)
+);
+CREATE INDEX IF NOT EXISTS by_store ON stock(store,item);
+CREATE TABLE IF NOT EXISTS entries (
+ id INTEGER PRIMARY KEY, doc INTEGER NOT NULL REFERENCES documents(id), account TEXT NOT NULL,
+ entity INTEGER REFERENCES entities(id), amount INTEGER NOT NULL CHECK(amount<>0)
+);
+CREATE INDEX IF NOT EXISTS account_entry ON entries(account,entity);
+CREATE TABLE IF NOT EXISTS dues (
+ id INTEGER PRIMARY KEY, doc INTEGER NOT NULL REFERENCES documents(id), due_date TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0)
+);
+CREATE TABLE IF NOT EXISTS history (
+ id INTEGER PRIMARY KEY, actor TEXT NOT NULL, event TEXT NOT NULL, details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+PRAGMA user_version=1;
